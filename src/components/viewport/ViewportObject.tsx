@@ -1,0 +1,661 @@
+import { Edges, TransformControls } from '@react-three/drei';
+import { useLoader, type ThreeEvent } from '@react-three/fiber';
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { DoubleSide, TextureLoader } from 'three';
+import type { Group, Mesh } from 'three';
+import type { TransformControls as TransformControlsImpl } from 'three-stdlib';
+import { useDesignerStore } from '../../store/designerStore';
+import type { ObjectTransform, TransformMode } from '../../store/storeTypes';
+import type { SceneObject } from '../../types/scene';
+import { getSurfacePreviewFromHit, type SurfacePreview } from './surfacePlacement';
+import { ViewportModel } from './ViewportModel';
+
+type ViewportObjectProps = {
+  object: SceneObject;
+  selected: boolean;
+  primarySelected: boolean;
+  transformMode: TransformMode;
+  onSelect: (id: string, additive?: boolean) => void;
+};
+
+type SelectableMeshProps = {
+  object: SceneObject;
+  selected: boolean;
+  onSelect: (event: ThreeEvent<PointerEvent>) => void;
+  onDoubleClick: (event: ThreeEvent<MouseEvent>) => void;
+  onSurfacePointerDown: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerMove: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerUp: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerLeave: () => void;
+  surfacePreview: SurfacePreview | null;
+};
+
+type TransformControlsApi = {
+  addEventListener: (
+    type: 'dragging-changed',
+    listener: (event: { value: boolean }) => void,
+  ) => void;
+  removeEventListener: (
+    type: 'dragging-changed',
+    listener: (event: { value: boolean }) => void,
+  ) => void;
+};
+
+function ObjectMaterial({ object }: { object: SceneObject }) {
+  if (object.material.texture) {
+    return <TexturedObjectMaterial object={object} />;
+  }
+
+  return (
+    <meshStandardMaterial
+      color={object.material.color}
+      metalness={object.material.metalness}
+      roughness={object.material.roughness}
+      opacity={object.material.opacity}
+      transparent={object.material.opacity < 1}
+      depthWrite={object.material.opacity >= 0.5}
+    />
+  );
+}
+
+function TexturedObjectMaterial({ object }: { object: SceneObject }) {
+  const texture = useLoader(TextureLoader, object.material.texture!.url);
+
+  return (
+    <meshStandardMaterial
+      map={texture}
+      color={object.material.color}
+      metalness={object.material.metalness}
+      roughness={object.material.roughness}
+      opacity={object.material.opacity}
+      transparent={object.material.opacity < 1}
+      depthWrite={object.material.opacity >= 0.5}
+    />
+  );
+}
+
+function ObjectDecal({ decal }: { decal: NonNullable<SceneObject['decals']>[number] }) {
+  const texture = useLoader(TextureLoader, decal.texture.url);
+  const selectDecal = useDesignerStore((state) => state.selectDecal);
+
+  return (
+    <mesh
+      position={decal.position}
+      rotation={decal.rotation}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+        selectDecal(decal.id);
+      }}
+    >
+      <planeGeometry args={[decal.scale[0], decal.scale[1]]} />
+      <meshBasicMaterial
+        map={texture}
+        transparent
+        side={DoubleSide}
+        polygonOffset
+        polygonOffsetFactor={-10}
+        depthTest
+      />
+    </mesh>
+  );
+}
+
+function ObjectDecals({ object, meshKey }: { object: SceneObject; meshKey: string }) {
+  return (
+    <>
+      {(object.decals ?? [])
+        .filter((decal) => decal.meshKey === meshKey)
+        .map((decal) => (
+          <ObjectDecal key={decal.id} decal={decal} />
+        ))}
+    </>
+  );
+}
+
+function SurfaceHighlight({
+  meshKey,
+  preview,
+}: {
+  meshKey: string;
+  preview: SurfacePreview | null;
+}) {
+  if (!preview || preview.meshKey !== meshKey) return null;
+
+  return (
+    <mesh position={preview.position} rotation={preview.rotation}>
+      <planeGeometry args={[preview.scale[0], preview.scale[1]]} />
+      <meshBasicMaterial
+        color="#ffd45a"
+        transparent
+        opacity={0.34}
+        side={DoubleSide}
+        depthTest={false}
+      />
+    </mesh>
+  );
+}
+
+type BoxSurfaceTarget = {
+  key: string;
+  position: [number, number, number];
+  rotation: [number, number, number];
+  size: [number, number];
+};
+
+const createBoxSurfaceTargets = (
+  width: number,
+  height: number,
+  depth: number,
+  prefix = 'surface',
+): BoxSurfaceTarget[] => {
+  const offset = 0.001;
+
+  return [
+    {
+      key: `${prefix}-front`,
+      position: [0, 0, depth / 2 + offset],
+      rotation: [0, 0, 0],
+      size: [width, height],
+    },
+    {
+      key: `${prefix}-back`,
+      position: [0, 0, -depth / 2 - offset],
+      rotation: [0, Math.PI, 0],
+      size: [width, height],
+    },
+    {
+      key: `${prefix}-right`,
+      position: [width / 2 + offset, 0, 0],
+      rotation: [0, Math.PI / 2, 0],
+      size: [depth, height],
+    },
+    {
+      key: `${prefix}-left`,
+      position: [-width / 2 - offset, 0, 0],
+      rotation: [0, -Math.PI / 2, 0],
+      size: [depth, height],
+    },
+    {
+      key: `${prefix}-top`,
+      position: [0, height / 2 + offset, 0],
+      rotation: [-Math.PI / 2, 0, 0],
+      size: [width, depth],
+    },
+    {
+      key: `${prefix}-bottom`,
+      position: [0, -height / 2 - offset, 0],
+      rotation: [Math.PI / 2, 0, 0],
+      size: [width, depth],
+    },
+  ];
+};
+
+function SurfaceTarget({
+  object,
+  target,
+  surfacePreview,
+  onSurfacePointerDown,
+  onSurfacePointerMove,
+  onSurfacePointerUp,
+  onSurfacePointerLeave,
+}: {
+  object: SceneObject;
+  target: BoxSurfaceTarget;
+  surfacePreview: SurfacePreview | null;
+  onSurfacePointerDown: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerMove: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerUp: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerLeave: () => void;
+}) {
+  return (
+    <mesh
+      position={target.position}
+      rotation={target.rotation}
+      userData={{
+        designerSurface: true,
+        designerObjectId: object.id,
+        designerMeshKey: target.key,
+      }}
+      onPointerDown={(event) => onSurfacePointerDown(event, target.key)}
+      onPointerMove={(event) => onSurfacePointerMove(event, target.key)}
+      onPointerUp={(event) => onSurfacePointerUp(event, target.key)}
+      onPointerLeave={onSurfacePointerLeave}
+    >
+      <planeGeometry args={target.size} />
+      <meshBasicMaterial transparent opacity={0} side={DoubleSide} depthWrite={false} />
+      <ObjectDecals object={object} meshKey={target.key} />
+      <SurfaceHighlight meshKey={target.key} preview={surfacePreview} />
+    </mesh>
+  );
+}
+
+function ProductMesh({
+  object,
+  selected,
+  onSelect,
+  onDoubleClick,
+  onSurfacePointerDown,
+  onSurfacePointerMove,
+  onSurfacePointerUp,
+  onSurfacePointerLeave,
+  surfacePreview,
+}: SelectableMeshProps) {
+  const material = <ObjectMaterial object={object} />;
+  const eventProps = (meshKey: string) => ({
+    onPointerDown: (event: ThreeEvent<PointerEvent>) => onSurfacePointerDown(event, meshKey),
+    onPointerMove: (event: ThreeEvent<PointerEvent>) => onSurfacePointerMove(event, meshKey),
+    onPointerUp: (event: ThreeEvent<PointerEvent>) => onSurfacePointerUp(event, meshKey),
+    onPointerLeave: onSurfacePointerLeave,
+    onDoubleClick,
+  });
+
+  if (object.type === 'packageBox') {
+    const surfaces = createBoxSurfaceTargets(1.65, 2.15, 0.72);
+
+    return (
+      <group>
+        <mesh castShadow receiveShadow {...eventProps('main')}>
+          <boxGeometry args={[1.65, 2.15, 0.72]} />
+          {material}
+          <ObjectDecals object={object} meshKey="main" />
+          <SurfaceHighlight meshKey="main" preview={surfacePreview} />
+          {selected && <Edges color="#ffffff" scale={1.02} />}
+        </mesh>
+        {surfaces.map((target) => (
+          <SurfaceTarget
+            key={target.key}
+            object={object}
+            target={target}
+            surfacePreview={surfacePreview}
+            onSurfacePointerDown={onSurfacePointerDown}
+            onSurfacePointerMove={onSurfacePointerMove}
+            onSurfacePointerUp={onSurfacePointerUp}
+            onSurfacePointerLeave={onSurfacePointerLeave}
+          />
+        ))}
+      </group>
+    );
+  }
+
+  if (object.type === 'giftBox') {
+    const surfaces = createBoxSurfaceTargets(1.65, 1.25, 1.65);
+
+    return (
+      <group>
+        <mesh castShadow receiveShadow {...eventProps('main')}>
+          <boxGeometry args={[1.65, 1.25, 1.65]} />
+          {material}
+          <ObjectDecals object={object} meshKey="main" />
+          <SurfaceHighlight meshKey="main" preview={surfacePreview} />
+          {selected && <Edges color="#ffffff" scale={1.02} />}
+        </mesh>
+        <mesh castShadow receiveShadow position={[0, 0.02, 0]} {...eventProps('ribbon-a')}>
+          <boxGeometry args={[0.16, 1.34, 1.72]} />
+          <meshStandardMaterial color="#f6d365" roughness={0.35} metalness={0.08} />
+          <ObjectDecals object={object} meshKey="ribbon-a" />
+          <SurfaceHighlight meshKey="ribbon-a" preview={surfacePreview} />
+        </mesh>
+        <mesh castShadow receiveShadow position={[0, 0.03, 0]} {...eventProps('ribbon-b')}>
+          <boxGeometry args={[1.72, 1.34, 0.16]} />
+          <meshStandardMaterial color="#f6d365" roughness={0.35} metalness={0.08} />
+          <ObjectDecals object={object} meshKey="ribbon-b" />
+          <SurfaceHighlight meshKey="ribbon-b" preview={surfacePreview} />
+        </mesh>
+        <mesh castShadow receiveShadow position={[0, 0.72, 0]} {...eventProps('lid')}>
+          <boxGeometry args={[1.78, 0.16, 1.78]} />
+          <meshStandardMaterial color="#f8e08e" roughness={0.32} metalness={0.08} />
+          <ObjectDecals object={object} meshKey="lid" />
+          <SurfaceHighlight meshKey="lid" preview={surfacePreview} />
+        </mesh>
+        {surfaces.map((target) => (
+          <SurfaceTarget
+            key={target.key}
+            object={object}
+            target={target}
+            surfacePreview={surfacePreview}
+            onSurfacePointerDown={onSurfacePointerDown}
+            onSurfacePointerMove={onSurfacePointerMove}
+            onSurfacePointerUp={onSurfacePointerUp}
+            onSurfacePointerLeave={onSurfacePointerLeave}
+          />
+        ))}
+      </group>
+    );
+  }
+
+  return (
+    <group>
+      <mesh castShadow receiveShadow position={[0, -0.15, 0]} {...eventProps('body')}>
+        <cylinderGeometry args={[0.46, 0.52, 1.55, 48]} />
+        {material}
+        <ObjectDecals object={object} meshKey="body" />
+        <SurfaceHighlight meshKey="body" preview={surfacePreview} />
+      </mesh>
+      <mesh castShadow receiveShadow position={[0, 0.78, 0]} {...eventProps('neck')}>
+        <cylinderGeometry args={[0.2, 0.26, 0.62, 40]} />
+        {material}
+        <ObjectDecals object={object} meshKey="neck" />
+        <SurfaceHighlight meshKey="neck" preview={surfacePreview} />
+      </mesh>
+      <mesh castShadow receiveShadow position={[0, 1.13, 0]} {...eventProps('cap')}>
+        <cylinderGeometry args={[0.23, 0.23, 0.16, 40]} />
+        <meshStandardMaterial color="#263241" roughness={0.28} metalness={0.18} />
+        <ObjectDecals object={object} meshKey="cap" />
+        <SurfaceHighlight meshKey="cap" preview={surfacePreview} />
+        {selected && <Edges color="#ffffff" scale={1.04} />}
+      </mesh>
+    </group>
+  );
+}
+
+function SelectablePrimitiveMesh({
+  object,
+  selected,
+  onSelect,
+  onDoubleClick,
+  onSurfacePointerDown,
+  onSurfacePointerMove,
+  onSurfacePointerUp,
+  onSurfacePointerLeave,
+  surfacePreview,
+}: SelectableMeshProps) {
+  if (object.type === 'cube') {
+    const surfaces = createBoxSurfaceTargets(1.3, 1.3, 1.3);
+
+    return (
+      <group>
+        <mesh
+          castShadow
+          receiveShadow
+          onPointerDown={(event) => onSurfacePointerDown(event, 'main')}
+          onPointerMove={(event) => onSurfacePointerMove(event, 'main')}
+          onPointerUp={(event) => onSurfacePointerUp(event, 'main')}
+          onPointerLeave={onSurfacePointerLeave}
+          onDoubleClick={onDoubleClick}
+        >
+          <boxGeometry args={[1.3, 1.3, 1.3]} />
+          <ObjectMaterial object={object} />
+          <ObjectDecals object={object} meshKey="main" />
+          <SurfaceHighlight meshKey="main" preview={surfacePreview} />
+          {selected && <Edges color="#ffffff" scale={1.03} />}
+        </mesh>
+        {surfaces.map((target) => (
+          <SurfaceTarget
+            key={target.key}
+            object={object}
+            target={target}
+            surfacePreview={surfacePreview}
+            onSurfacePointerDown={onSurfacePointerDown}
+            onSurfacePointerMove={onSurfacePointerMove}
+            onSurfacePointerUp={onSurfacePointerUp}
+            onSurfacePointerLeave={onSurfacePointerLeave}
+          />
+        ))}
+      </group>
+    );
+  }
+
+  return (
+    <mesh
+      castShadow
+      receiveShadow
+      userData={{
+        designerSurface: true,
+        designerObjectId: object.id,
+        designerMeshKey: 'main',
+      }}
+      onPointerDown={(event) => onSurfacePointerDown(event, 'main')}
+      onPointerMove={(event) => onSurfacePointerMove(event, 'main')}
+      onPointerUp={(event) => onSurfacePointerUp(event, 'main')}
+      onPointerLeave={onSurfacePointerLeave}
+      onDoubleClick={onDoubleClick}
+    >
+      {object.type === 'sphere' && <sphereGeometry args={[0.78, 32, 24]} />}
+      {object.type === 'cylinder' && <cylinderGeometry args={[0.72, 0.72, 1.45, 32]} />}
+      <ObjectMaterial object={object} />
+      <ObjectDecals object={object} meshKey="main" />
+      <SurfaceHighlight meshKey="main" preview={surfacePreview} />
+      {selected && <Edges color="#ffffff" scale={1.03} />}
+    </mesh>
+  );
+}
+
+export function ViewportObject({
+  object,
+  selected,
+  primarySelected,
+  transformMode,
+  onSelect,
+}: ViewportObjectProps) {
+  const groupRef = useRef<Group>(null);
+  const [transformTarget, setTransformTarget] = useState<Group | null>(null);
+  const transformControlsRef = useRef<TransformControlsImpl | null>(null);
+  const setIsTransforming = useDesignerStore((state) => state.setIsTransforming);
+  const previewObjectTransform = useDesignerStore((state) => state.previewObjectTransform);
+  const commitObjectTransform = useDesignerStore((state) => state.commitObjectTransform);
+  const openColorPicker = useDesignerStore((state) => state.openColorPicker);
+  const stagedDecalTexture = useDesignerStore((state) => state.stagedDecalTexture);
+  const addObjectDecal = useDesignerStore((state) => state.addObjectDecal);
+  const stopDraggingDecalTexture = useDesignerStore((state) => state.stopDraggingDecalTexture);
+  const isTexturePlacementModeRef = useRef(false);
+  const [surfacePreview, setSurfacePreview] = useState<SurfacePreview | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === 't') {
+        isTexturePlacementModeRef.current = true;
+      }
+    };
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() === 't') {
+        isTexturePlacementModeRef.current = false;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, []);
+
+  const handlePointerDown = (event: ThreeEvent<PointerEvent>) => {
+    event.stopPropagation();
+    const nativeEvent = event.nativeEvent;
+    onSelect(object.id, nativeEvent.ctrlKey || nativeEvent.metaKey || nativeEvent.shiftKey);
+  };
+
+  const handleDoubleClick = (event: ThreeEvent<MouseEvent>) => {
+    event.stopPropagation();
+    openColorPicker(object.id, event.nativeEvent.clientX, event.nativeEvent.clientY);
+  };
+
+  const getSurfacePreview = (
+    event: ThreeEvent<PointerEvent>,
+    meshKey: string,
+  ): SurfacePreview | null => {
+    const face = event.face;
+    if (!face) return null;
+
+    return getSurfacePreviewFromHit(object, event.object as Mesh, event.point, face.normal, meshKey);
+  };
+
+  const placeDecal = (event: ThreeEvent<PointerEvent>, meshKey: string, texture = stagedDecalTexture) => {
+    const preview = getSurfacePreview(event, meshKey);
+    if (!texture || !preview) return false;
+
+    event.stopPropagation();
+    event.nativeEvent.preventDefault();
+    onSelect(object.id);
+    addObjectDecal(object.id, {
+      meshKey,
+      texture,
+      position: preview.position,
+      rotation: preview.rotation,
+      scale: preview.scale,
+      anchor: 'center',
+      surfaceCenter: preview.surfaceCenter,
+      surfaceSize: preview.surfaceSize,
+      surfaceU: preview.surfaceU,
+      surfaceV: preview.surfaceV,
+    });
+    setSurfacePreview(null);
+    return true;
+  };
+
+  const handleSurfacePointerDown = (event: ThreeEvent<PointerEvent>, meshKey: string) => {
+    const shouldPlaceDecal =
+      Boolean(stagedDecalTexture) && (event.nativeEvent.button === 2 || isTexturePlacementModeRef.current);
+
+    if (shouldPlaceDecal && placeDecal(event, meshKey)) return;
+    handlePointerDown(event);
+  };
+
+  const handleSurfacePointerMove = (event: ThreeEvent<PointerEvent>, meshKey: string) => {
+    const activeTexture = useDesignerStore.getState().draggedDecalTexture;
+    if (!activeTexture) return;
+
+    const preview = getSurfacePreview(event, meshKey);
+    if (preview) {
+      event.stopPropagation();
+      setSurfacePreview(preview);
+    }
+  };
+
+  const handleSurfacePointerUp = (event: ThreeEvent<PointerEvent>, meshKey: string) => {
+    const activeTexture = useDesignerStore.getState().draggedDecalTexture;
+    if (!activeTexture) return;
+
+    placeDecal(event, meshKey, activeTexture);
+    stopDraggingDecalTexture();
+  };
+
+  const handleSurfacePointerLeave = () => {
+    setSurfacePreview(null);
+  };
+
+  const handleGroupRef = useCallback((group: Group | null) => {
+    if (groupRef.current !== group) {
+      groupRef.current = group;
+      setTransformTarget(group);
+    }
+  }, []);
+
+  const getGroupTransform = (): ObjectTransform | null => {
+    const group = groupRef.current;
+
+    if (!group) {
+      return null;
+    }
+
+    return {
+      position: [group.position.x, group.position.y, group.position.z],
+      rotation: [group.rotation.x, group.rotation.y, group.rotation.z],
+      scale: [group.scale.x, group.scale.y, group.scale.z],
+    };
+  };
+
+  const previewTransform = () => {
+    const transform = getGroupTransform();
+
+    if (transform) {
+      previewObjectTransform(object.id, transform);
+    }
+  };
+
+  const commitTransform = () => {
+    const transform = getGroupTransform();
+
+    if (transform) {
+      commitObjectTransform(object.id, transform);
+    } else {
+      setIsTransforming(false);
+    }
+  };
+
+  useEffect(() => {
+    const controls = transformControlsRef.current as unknown as TransformControlsApi | null;
+
+    if (!primarySelected || !controls) {
+      return;
+    }
+
+    const handleDraggingChanged = (event: { value: boolean }) => {
+      setIsTransforming(event.value);
+
+      if (!event.value) {
+        commitTransform();
+      }
+    };
+
+    controls.addEventListener('dragging-changed', handleDraggingChanged);
+
+    return () => {
+      controls.removeEventListener('dragging-changed', handleDraggingChanged);
+    };
+  }, [primarySelected, setIsTransforming]);
+
+  const objectContent = (
+    <group
+      ref={handleGroupRef}
+      position={object.position}
+      rotation={object.rotation}
+      scale={object.scale}
+      onPointerDown={object.type === 'model' ? handlePointerDown : undefined}
+      onDoubleClick={object.type === 'model' ? handleDoubleClick : undefined}
+    >
+      {(object.type === 'cube' || object.type === 'sphere' || object.type === 'cylinder') && (
+        <SelectablePrimitiveMesh
+          object={object}
+          selected={selected}
+          onSelect={handlePointerDown}
+          onDoubleClick={handleDoubleClick}
+          onSurfacePointerDown={handleSurfacePointerDown}
+          onSurfacePointerMove={handleSurfacePointerMove}
+          onSurfacePointerUp={handleSurfacePointerUp}
+          onSurfacePointerLeave={handleSurfacePointerLeave}
+          surfacePreview={surfacePreview}
+        />
+      )}
+
+      {(object.type === 'packageBox' || object.type === 'giftBox' || object.type === 'bottle') && (
+        <ProductMesh
+          object={object}
+          selected={selected}
+          onSelect={handlePointerDown}
+          onDoubleClick={handleDoubleClick}
+          onSurfacePointerDown={handleSurfacePointerDown}
+          onSurfacePointerMove={handleSurfacePointerMove}
+          onSurfacePointerUp={handleSurfacePointerUp}
+          onSurfacePointerLeave={handleSurfacePointerLeave}
+          surfacePreview={surfacePreview}
+        />
+      )}
+
+      {object.type === 'model' && object.source && (
+        <Suspense fallback={null}>
+          <ViewportModel source={object.source} material={object.material} />
+        </Suspense>
+      )}
+    </group>
+  );
+
+  return (
+    <Fragment>
+      {objectContent}
+      {primarySelected && transformTarget && (
+        <TransformControls
+          ref={transformControlsRef}
+          object={transformTarget}
+          mode={transformMode}
+          size={1.15}
+          onMouseDown={() => setIsTransforming(true)}
+          onMouseUp={commitTransform}
+          onObjectChange={previewTransform}
+        />
+      )}
+    </Fragment>
+  );
+}
