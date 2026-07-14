@@ -8,9 +8,18 @@ import type {
   SceneObject,
   TextureSource,
 } from '../types/scene';
+import type {
+  PackageFaceId,
+  PackageFaceImages,
+  PackageFaceTransform,
+  PackageFaceTransforms,
+  PackageTextureFitMode,
+} from '../features/package-texture/packageTextureTypes';
 import type { ProjectFile } from '../features/import-export/projectSerializer';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
+export type CameraViewPreset = 'front' | 'left45' | 'right45' | 'topOblique' | 'fit';
+export type LightPreset = 'standardSoft' | 'leftKey' | 'rightKey';
 
 export type ObjectTransform = Pick<SceneObject, 'position' | 'rotation' | 'scale'>;
 
@@ -30,6 +39,11 @@ export type ColorPickerState = {
   y: number;
 };
 
+export type CameraViewRequest = {
+  id: number;
+  preset: CameraViewPreset;
+};
+
 export type DesignerState = {
   objects: SceneObject[];
   lights: LightState[];
@@ -40,9 +54,13 @@ export type DesignerState = {
   isTransforming: boolean;
   transformPreview: TransformPreview | null;
   colorPicker: ColorPickerState | null;
+  cameraViewRequest: CameraViewRequest | null;
   stagedDecalTexture: TextureSource | null;
   draggedDecalTexture: TextureSource | null;
   selectedDecalId: string | null;
+  packageFaceImages: PackageFaceImages;
+  packageFaceTransforms: PackageFaceTransforms;
+  packageTextureFitMode: PackageTextureFitMode;
   addPrimitive: (type: PrimitiveObjectType) => void;
   addModel: (file: File) => void;
   loadProject: (project: ProjectFile) => void;
@@ -51,6 +69,14 @@ export type DesignerState = {
   selectObject: (id: string | null, additive?: boolean) => void;
   setTransformMode: (mode: TransformMode) => void;
   setIsTransforming: (isTransforming: boolean) => void;
+  applyLightPreset: (preset: LightPreset) => void;
+  setPreviewBrightness: (brightness: number) => void;
+  setBackgroundPreset: (preset: RenderSettings['backgroundPreset']) => void;
+  requestCameraView: (preset: CameraViewPreset) => void;
+  setPackageFaceImage: (face: PackageFaceId, file: File) => Promise<void>;
+  clearPackageFaceImage: (face: PackageFaceId) => void;
+  updatePackageFaceTransform: (face: PackageFaceId, transform: Partial<PackageFaceTransform>) => void;
+  setPackageTextureFitMode: (fitMode: PackageTextureFitMode) => void;
   updateObjectName: (id: string, name: string) => void;
   updateObjectMaterial: (id: string, material: Partial<SceneMaterial>) => void;
   updateObjectsMaterial: (ids: string[], material: Partial<SceneMaterial>) => void;

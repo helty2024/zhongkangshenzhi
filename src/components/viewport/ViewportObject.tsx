@@ -1,12 +1,20 @@
 import { Edges, TransformControls } from '@react-three/drei';
-import { useLoader, type ThreeEvent } from '@react-three/fiber';
+import { useLoader, useThree, type ThreeEvent } from '@react-three/fiber';
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { DoubleSide, TextureLoader } from 'three';
+import { DoubleSide, Plane, Raycaster, TextureLoader, Vector2, Vector3 } from 'three';
+import type { Texture } from 'three';
 import type { Group, Mesh } from 'three';
 import type { TransformControls as TransformControlsImpl } from 'three-stdlib';
 import { useDesignerStore } from '../../store/designerStore';
 import type { ObjectTransform, TransformMode } from '../../store/storeTypes';
 import type { SceneObject } from '../../types/scene';
+import type {
+  PackageFaceId,
+  PackageFaceImage,
+  PackageFaceTransform,
+  PackageTextureFitMode,
+} from '../../features/package-texture/packageTextureTypes';
+import { usePackageTextures } from '../../features/package-texture/usePackageTextures';
 import { getSurfacePreviewFromHit, type SurfacePreview } from './surfacePlacement';
 import { ViewportModel } from './ViewportModel';
 
@@ -41,6 +49,36 @@ type TransformControlsApi = {
   ) => void;
 };
 
+const PACKAGE_BASE_MATERIAL = {
+  metalness: 0,
+  roughness: 0.72,
+};
+
+const clampTextureScale = (value: number) => Math.min(2.5, Math.max(0.2, value));
+
+const normalizeRotation = (value: number) => {
+  const normalized = ((((value + 180) % 360) + 360) % 360) - 180;
+  return Number(normalized.toFixed(2));
+};
+
+const getTransformScaleX = (transform: PackageFaceTransform) => transform.scaleX ?? transform.scale;
+const getTransformScaleY = (transform: PackageFaceTransform) => transform.scaleY ?? transform.scale;
+
+const getFittedImageSize = (
+  faceSize: [number, number],
+  image: PackageFaceImage,
+  fitMode: PackageTextureFitMode,
+  transform: PackageFaceTransform,
+): [number, number] => {
+  const imageRatio = image.width / image.height;
+  const faceRatio = faceSize[0] / faceSize[1];
+  const useWidth = fitMode === 'contain' ? imageRatio >= faceRatio : imageRatio < faceRatio;
+  const width = useWidth ? faceSize[0] : faceSize[1] * imageRatio;
+  const height = useWidth ? faceSize[0] / imageRatio : faceSize[1];
+
+  return [width * getTransformScaleX(transform), height * getTransformScaleY(transform)];
+};
+
 function ObjectMaterial({ object }: { object: SceneObject }) {
   if (object.material.texture) {
     return <TexturedObjectMaterial object={object} />;
@@ -71,6 +109,486 @@ function TexturedObjectMaterial({ object }: { object: SceneObject }) {
       transparent={object.material.opacity < 1}
       depthWrite={object.material.opacity >= 0.5}
     />
+  );
+}
+
+type PackageBoxFaceTarget = BoxSurfaceTarget & {
+  face: PackageFaceId;
+};
+
+type TextureControlDragState = {
+  type: 'scale' | 'rotate';
+  handleX: number;
+  handleY: number;
+  centerX: number;
+  centerY: number;
+  startWidth: number;
+  startHeight: number;
+  startScaleX: number;
+  startScaleY: number;
+  startAngle: number;
+  startRotation: number;
+  cleanup: () => void;
+};
+
+const createPackageBoxFaceTargets = (
+  width: number,
+  height: number,
+  depth: number,
+): PackageBoxFaceTarget[] => [
+  {
+    face: 'front',
+    key: 'front',
+    position: [0, 0, depth / 2],
+    rotation: [0, 0, 0],
+    size: [width, height],
+  },
+  {
+    face: 'back',
+    key: 'back',
+    position: [0, 0, -depth / 2],
+    rotation: [0, Math.PI, 0],
+    size: [width, height],
+  },
+  {
+    face: 'right',
+    key: 'right',
+    position: [width / 2, 0, 0],
+    rotation: [0, Math.PI / 2, 0],
+    size: [depth, height],
+  },
+  {
+    face: 'left',
+    key: 'left',
+    position: [-width / 2, 0, 0],
+    rotation: [0, -Math.PI / 2, 0],
+    size: [depth, height],
+  },
+  {
+    face: 'top',
+    key: 'top',
+    position: [0, height / 2, 0],
+    rotation: [-Math.PI / 2, 0, 0],
+    size: [width, depth],
+  },
+  {
+    face: 'bottom',
+    key: 'bottom',
+    position: [0, -height / 2, 0],
+    rotation: [Math.PI / 2, 0, 0],
+    size: [width, depth],
+  },
+];
+
+function PackageFaceTextureControls({
+  face,
+  faceImage,
+  faceSize,
+  faceTransform,
+  fitMode,
+}: {
+  face: PackageFaceId;
+  faceImage: PackageFaceImage;
+  faceSize: [number, number];
+  faceTransform: PackageFaceTransform;
+  fitMode: PackageTextureFitMode;
+}) {
+  const { camera, gl } = useThree();
+  const groupRef = useRef<Group>(null);
+  const raycasterRef = useRef(new Raycaster());
+  const pointerRef = useRef(new Vector2());
+  const dragStateRef = useRef<TextureControlDragState | null>(null);
+  const updatePackageFaceTransform = useDesignerStore(
+    (state) => state.updatePackageFaceTransform,
+  );
+  const setIsTransforming = useDesignerStore((state) => state.setIsTransforming);
+  const [frameWidth, frameHeight] = getFittedImageSize(
+    faceSize,
+    faceImage,
+    fitMode,
+    faceTransform,
+  );
+  const scaleX = getTransformScaleX(faceTransform);
+  const scaleY = getTransformScaleY(faceTransform);
+  const rotationRadians = (faceTransform.rotation * Math.PI) / 180;
+  const cornerPositions: Array<[number, number]> = [
+    [-frameWidth / 2, -frameHeight / 2],
+    [frameWidth / 2, -frameHeight / 2],
+    [frameWidth / 2, frameHeight / 2],
+    [-frameWidth / 2, frameHeight / 2],
+  ];
+
+  useEffect(
+    () => () => {
+      dragStateRef.current?.cleanup();
+      dragStateRef.current = null;
+      setIsTransforming(false);
+    },
+    [setIsTransforming],
+  );
+
+  const getScreenCenter = () => {
+    const group = groupRef.current;
+    if (!group) return null;
+
+    const rect = gl.domElement.getBoundingClientRect();
+    const center = group.getWorldPosition(new Vector3()).project(camera);
+
+    return {
+      x: rect.left + ((center.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - center.y) / 2) * rect.height,
+    };
+  };
+
+  const getPointerLocalPoint = (event: PointerEvent) => {
+    const group = groupRef.current;
+    if (!group) return null;
+
+    const rect = gl.domElement.getBoundingClientRect();
+    pointerRef.current.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    raycasterRef.current.setFromCamera(pointerRef.current, camera);
+
+    const origin = group.getWorldPosition(new Vector3());
+    const normal = new Vector3(0, 0, 1).transformDirection(group.matrixWorld);
+    const plane = new Plane().setFromNormalAndCoplanarPoint(normal, origin);
+    const hit = raycasterRef.current.ray.intersectPlane(plane, new Vector3());
+
+    return hit ? group.worldToLocal(hit) : null;
+  };
+
+  const snapLengthToEdge = (length: number, edgeLength: number) => {
+    const snapDistance = Math.max(0.035, edgeLength * 0.06);
+    return Math.abs(length - edgeLength) <= snapDistance ? edgeLength : length;
+  };
+
+  const updateDragFromPointer = (event: PointerEvent) => {
+    const dragState = dragStateRef.current;
+    if (!dragState) return;
+
+    event.preventDefault();
+
+    if (dragState.type === 'scale') {
+      const point = getPointerLocalPoint(event);
+      if (!point) return;
+
+      const nextWidth = snapLengthToEdge(Math.abs(point.x) * 2, faceSize[0]);
+      const nextHeight = snapLengthToEdge(Math.abs(point.y) * 2, faceSize[1]);
+      const baseWidth = dragState.startWidth / dragState.startScaleX;
+      const baseHeight = dragState.startHeight / dragState.startScaleY;
+      const nextScaleX = clampTextureScale(nextWidth / baseWidth);
+      const nextScaleY = clampTextureScale(nextHeight / baseHeight);
+
+      updatePackageFaceTransform(face, {
+        scale: Number(((nextScaleX + nextScaleY) / 2).toFixed(3)),
+        scaleX: Number(nextScaleX.toFixed(3)),
+        scaleY: Number(nextScaleY.toFixed(3)),
+      });
+      return;
+    }
+
+    const angle = Math.atan2(event.clientY - dragState.centerY, event.clientX - dragState.centerX);
+    const deltaDegrees = ((angle - dragState.startAngle) * 180) / Math.PI;
+    updatePackageFaceTransform(face, {
+      rotation: normalizeRotation(dragState.startRotation + deltaDegrees),
+    });
+  };
+
+  const stopDrag = () => {
+    const dragState = dragStateRef.current;
+    if (!dragState) return;
+
+    dragState.cleanup();
+    dragStateRef.current = null;
+    setIsTransforming(false);
+  };
+  const disableFrameRaycast = (mesh: Mesh | null) => {
+    if (mesh) {
+      mesh.raycast = () => undefined;
+    }
+  };
+
+  const startDrag = (
+    event: ThreeEvent<PointerEvent>,
+    type: 'scale' | 'rotate',
+    handleX = 0,
+    handleY = 0,
+  ) => {
+    const center = getScreenCenter();
+    if (!center) return;
+
+    event.stopPropagation();
+    event.nativeEvent.preventDefault();
+    setIsTransforming(true);
+
+    const startAngle = Math.atan2(
+      event.nativeEvent.clientY - center.y,
+      event.nativeEvent.clientX - center.x,
+    );
+    const handlePointerMove = (nativeEvent: PointerEvent) => updateDragFromPointer(nativeEvent);
+    const handlePointerUp = () => stopDrag();
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp, { once: true });
+    window.addEventListener('pointercancel', handlePointerUp, { once: true });
+
+    dragStateRef.current = {
+      type,
+      handleX,
+      handleY,
+      centerX: center.x,
+      centerY: center.y,
+      startWidth: frameWidth,
+      startHeight: frameHeight,
+      startScaleX: scaleX,
+      startScaleY: scaleY,
+      startAngle,
+      startRotation: faceTransform.rotation,
+      cleanup: () => {
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
+      },
+    };
+  };
+
+  const updateDrag = (event: ThreeEvent<PointerEvent>) => {
+    if (!dragStateRef.current) return;
+
+    event.stopPropagation();
+    event.nativeEvent.preventDefault();
+    updateDragFromPointer(event.nativeEvent);
+  };
+
+  const endDrag = (event: ThreeEvent<PointerEvent>) => {
+    if (!dragStateRef.current) return;
+
+    event.stopPropagation();
+    stopDrag();
+  };
+
+  return (
+    <group ref={groupRef} position={[0, 0, 0.008]} rotation={[0, 0, rotationRadians]} renderOrder={5}>
+      <mesh ref={disableFrameRaycast} position={[0, frameHeight / 2, 0]}>
+        <planeGeometry args={[frameWidth + 0.04, 0.012]} />
+        <meshBasicMaterial color="#ffd24a" depthTest={false} toneMapped={false} />
+      </mesh>
+      <mesh ref={disableFrameRaycast} position={[0, -frameHeight / 2, 0]}>
+        <planeGeometry args={[frameWidth + 0.04, 0.012]} />
+        <meshBasicMaterial color="#ffd24a" depthTest={false} toneMapped={false} />
+      </mesh>
+      <mesh ref={disableFrameRaycast} position={[-frameWidth / 2, 0, 0]}>
+        <planeGeometry args={[0.012, frameHeight + 0.04]} />
+        <meshBasicMaterial color="#ffd24a" depthTest={false} toneMapped={false} />
+      </mesh>
+      <mesh ref={disableFrameRaycast} position={[frameWidth / 2, 0, 0]}>
+        <planeGeometry args={[0.012, frameHeight + 0.04]} />
+        <meshBasicMaterial color="#ffd24a" depthTest={false} toneMapped={false} />
+      </mesh>
+
+      {cornerPositions.map(([x, y], index) => (
+        <mesh
+          key={`texture-scale-${index}`}
+          position={[x, y, 0.004]}
+          onPointerDown={(event) => startDrag(event, 'scale', Math.sign(x), Math.sign(y))}
+          onPointerMove={updateDrag}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        >
+          <planeGeometry args={[0.18, 0.18]} />
+          <meshBasicMaterial color="#ffffff" depthTest={false} toneMapped={false} />
+        </mesh>
+      ))}
+
+      <mesh
+        position={[0, frameHeight / 2 + 0.18, 0.004]}
+        onPointerDown={(event) => startDrag(event, 'rotate')}
+        onPointerMove={updateDrag}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+      >
+        <circleGeometry args={[0.1, 32]} />
+        <meshBasicMaterial color="#2f80ed" depthTest={false} toneMapped={false} />
+      </mesh>
+    </group>
+  );
+}
+
+function PackageBoxFace({
+  object,
+  target,
+  faceImage,
+  faceTransform,
+  packageTextureFitMode,
+  texture,
+  selectedFace,
+  hoveredFace,
+  onSelectFace,
+  onHoverFace,
+  onLeaveFace,
+  surfacePreview,
+  onSurfacePointerDown,
+  onSurfacePointerMove,
+  onSurfacePointerUp,
+  onSurfacePointerLeave,
+}: {
+  object: SceneObject;
+  target: PackageBoxFaceTarget;
+  faceImage: PackageFaceImage | null;
+  faceTransform: PackageFaceTransform;
+  packageTextureFitMode: PackageTextureFitMode;
+  texture: Texture | null;
+  selectedFace: PackageFaceId | null;
+  hoveredFace: PackageFaceId | null;
+  onSelectFace: (face: PackageFaceId) => void;
+  onHoverFace: (face: PackageFaceId) => void;
+  onLeaveFace: (face: PackageFaceId) => void;
+  surfacePreview: SurfacePreview | null;
+  onSurfacePointerDown: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerMove: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerUp: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerLeave: () => void;
+}) {
+  return (
+    <mesh
+      castShadow
+      receiveShadow
+      position={target.position}
+      rotation={target.rotation}
+      userData={{
+        designerSurface: true,
+        designerObjectId: object.id,
+        designerMeshKey: target.key,
+      }}
+      onPointerDown={(event) => {
+        if (texture) {
+          onSelectFace(target.face);
+        }
+        onSurfacePointerDown(event, target.key);
+      }}
+      onPointerMove={(event) => {
+        if (texture) {
+          onHoverFace(target.face);
+        }
+        onSurfacePointerMove(event, target.key);
+      }}
+      onPointerUp={(event) => onSurfacePointerUp(event, target.key)}
+      onPointerLeave={() => {
+        if (texture) {
+          onLeaveFace(target.face);
+        }
+        onSurfacePointerLeave();
+      }}
+    >
+      <planeGeometry args={target.size} />
+      <meshStandardMaterial
+        color={object.material.color}
+        metalness={PACKAGE_BASE_MATERIAL.metalness}
+        roughness={PACKAGE_BASE_MATERIAL.roughness}
+        opacity={object.material.opacity}
+        transparent={object.material.opacity < 1}
+        depthWrite={object.material.opacity >= 0.5}
+        side={DoubleSide}
+      />
+      {texture && (
+        <mesh position={[0, 0, 0.002]} renderOrder={2}>
+          <planeGeometry args={target.size} />
+          <meshBasicMaterial
+            map={texture}
+            transparent
+            toneMapped={false}
+            depthWrite={false}
+            side={DoubleSide}
+            polygonOffset
+            polygonOffsetFactor={-4}
+          />
+        </mesh>
+      )}
+      {texture && faceImage && (selectedFace === target.face || hoveredFace === target.face) && (
+        <PackageFaceTextureControls
+          face={target.face}
+          faceImage={faceImage}
+          faceSize={target.size}
+          faceTransform={faceTransform}
+          fitMode={packageTextureFitMode}
+        />
+      )}
+      <ObjectDecals object={object} meshKey={target.key} />
+      <SurfaceHighlight meshKey={target.key} preview={surfacePreview} />
+    </mesh>
+  );
+}
+
+function PackageBoxMesh({
+  object,
+  selected,
+  surfacePreview,
+  onSurfacePointerDown,
+  onSurfacePointerMove,
+  onSurfacePointerUp,
+  onSurfacePointerLeave,
+}: {
+  object: SceneObject;
+  selected: boolean;
+  surfacePreview: SurfacePreview | null;
+  onSurfacePointerDown: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerMove: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerUp: (event: ThreeEvent<PointerEvent>, meshKey: string) => void;
+  onSurfacePointerLeave: () => void;
+}) {
+  const [selectedTextureFace, setSelectedTextureFace] = useState<PackageFaceId | null>(null);
+  const [hoveredTextureFace, setHoveredTextureFace] = useState<PackageFaceId | null>(null);
+  const packageFaceImages = useDesignerStore((state) => state.packageFaceImages);
+  const packageFaceTransforms = useDesignerStore((state) => state.packageFaceTransforms);
+  const packageTextureFitMode = useDesignerStore((state) => state.packageTextureFitMode);
+  const textures = usePackageTextures(
+    packageFaceImages,
+    packageFaceTransforms,
+    packageTextureFitMode,
+    object.material.color,
+  );
+  const faces = createPackageBoxFaceTargets(1.65, 2.15, 0.72);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelectedTextureFace(null);
+        setHoveredTextureFace(null);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  return (
+    <group>
+      {faces.map((target) => (
+        <PackageBoxFace
+          key={target.face}
+          object={object}
+          target={target}
+          faceImage={packageFaceImages[target.face]}
+          faceTransform={packageFaceTransforms[target.face]}
+          packageTextureFitMode={packageTextureFitMode}
+          texture={textures[target.face]}
+          selectedFace={selectedTextureFace}
+          hoveredFace={hoveredTextureFace}
+          onSelectFace={setSelectedTextureFace}
+          onHoverFace={setHoveredTextureFace}
+          onLeaveFace={(face) => {
+            setHoveredTextureFace((currentFace) => (currentFace === face ? null : currentFace));
+          }}
+          surfacePreview={surfacePreview}
+          onSurfacePointerDown={onSurfacePointerDown}
+          onSurfacePointerMove={onSurfacePointerMove}
+          onSurfacePointerUp={onSurfacePointerUp}
+          onSurfacePointerLeave={onSurfacePointerLeave}
+        />
+      ))}
+    </group>
   );
 }
 
@@ -250,30 +768,16 @@ function ProductMesh({
   });
 
   if (object.type === 'packageBox') {
-    const surfaces = createBoxSurfaceTargets(1.65, 2.15, 0.72);
-
     return (
-      <group>
-        <mesh castShadow receiveShadow {...eventProps('main')}>
-          <boxGeometry args={[1.65, 2.15, 0.72]} />
-          {material}
-          <ObjectDecals object={object} meshKey="main" />
-          <SurfaceHighlight meshKey="main" preview={surfacePreview} />
-          {selected && <Edges color="#ffffff" scale={1.02} />}
-        </mesh>
-        {surfaces.map((target) => (
-          <SurfaceTarget
-            key={target.key}
-            object={object}
-            target={target}
-            surfacePreview={surfacePreview}
-            onSurfacePointerDown={onSurfacePointerDown}
-            onSurfacePointerMove={onSurfacePointerMove}
-            onSurfacePointerUp={onSurfacePointerUp}
-            onSurfacePointerLeave={onSurfacePointerLeave}
-          />
-        ))}
-      </group>
+      <PackageBoxMesh
+        object={object}
+        selected={selected}
+        surfacePreview={surfacePreview}
+        onSurfacePointerDown={onSurfacePointerDown}
+        onSurfacePointerMove={onSurfacePointerMove}
+        onSurfacePointerUp={onSurfacePointerUp}
+        onSurfacePointerLeave={onSurfacePointerLeave}
+      />
     );
   }
 

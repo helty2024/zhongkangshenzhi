@@ -9,7 +9,7 @@ export function AppShell() {
       <TopToolbar />
       <div className="workspace">
         <LeftSidebar />
-        <main className="viewport-panel" aria-label="3D 视图区">
+        <main className="viewport-panel" aria-label="3D 预览区">
           <DesignerViewport />
         </main>
         <RightInspector />

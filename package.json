@@ -3,10 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Web-based 3D interactive design MVP built with Vite, React, TypeScript, Three.js, React Three Fiber, drei, and Zustand.",
+  "description": "A minimal 3D packaging preview tool built with Vite, React, TypeScript, Three.js, React Three Fiber, drei, and Zustand.",
   "scripts": {
     "dev": "vite",
+    "typecheck": "tsc -b",
     "build": "tsc -b && vite build",
+    "check": "npm run typecheck && npm run build",
     "preview": "vite preview"
   },
   "repository": {

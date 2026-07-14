@@ -92,10 +92,14 @@ export type LightState = AmbientLightState | DirectionalLightState;
 
 export type RenderSettings = {
   backgroundColor: string;
+  backgroundPreset: 'white' | 'lightGray' | 'transparent';
   shadowsEnabled: boolean;
+  previewBrightness: number;
 };
 
 export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
-  backgroundColor: '#eef3f8',
+  backgroundColor: '#f3f6f9',
+  backgroundPreset: 'lightGray',
   shadowsEnabled: true,
+  previewBrightness: 1,
 };

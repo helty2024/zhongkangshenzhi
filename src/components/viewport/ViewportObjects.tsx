@@ -11,6 +11,7 @@ export function ViewportObjects() {
   const visibleObjects = objects.filter((object) => object.visible);
   const selectedObjects = visibleObjects.filter((object) => selectedObjectIds.includes(object.id));
   const hasMultiSelection = selectedObjects.length > 1;
+  const showTransformControls = true;
   const primaryVisibleSelectedId =
     selectedObjects.find((object) => object.id === selectedObjectId)?.id ??
     selectedObjects[0]?.id ??
@@ -23,12 +24,14 @@ export function ViewportObjects() {
           key={object.id}
           object={object}
           selected={selectedObjectIds.includes(object.id)}
-          primarySelected={!hasMultiSelection && object.id === primaryVisibleSelectedId}
+          primarySelected={
+            showTransformControls && !hasMultiSelection && object.id === primaryVisibleSelectedId
+          }
           transformMode={transformMode}
           onSelect={selectObject}
         />
       ))}
-      {hasMultiSelection && (
+      {showTransformControls && hasMultiSelection && (
         <ViewportMultiTransformControls
           objects={selectedObjects}
           transformMode={transformMode}

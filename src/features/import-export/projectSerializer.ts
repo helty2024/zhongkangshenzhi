@@ -104,9 +104,20 @@ const isRenderSettings = (value: unknown): value is RenderSettings => {
 
   return (
     typeof value.backgroundColor === 'string' &&
-    typeof value.shadowsEnabled === 'boolean'
+    (value.backgroundPreset === undefined ||
+      value.backgroundPreset === 'white' ||
+      value.backgroundPreset === 'lightGray' ||
+      value.backgroundPreset === 'transparent') &&
+    typeof value.shadowsEnabled === 'boolean' &&
+    (value.previewBrightness === undefined ||
+      (typeof value.previewBrightness === 'number' && Number.isFinite(value.previewBrightness)))
   );
 };
+
+const normalizeRenderSettings = (settings: Partial<RenderSettings> | undefined): RenderSettings => ({
+  ...DEFAULT_RENDER_SETTINGS,
+  ...(settings ?? {}),
+});
 
 export function serializeProject(
   objects: SceneObject[],
@@ -156,7 +167,7 @@ export function parseProjectFile(value: unknown): ProjectFile {
     })),
     lights: value.lights,
     renderSettings: isRenderSettings(value.renderSettings)
-      ? value.renderSettings
+      ? normalizeRenderSettings(value.renderSettings)
       : DEFAULT_RENDER_SETTINGS,
   };
 }

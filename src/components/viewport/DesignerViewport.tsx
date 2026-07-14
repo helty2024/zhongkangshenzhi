@@ -18,7 +18,7 @@ export function DesignerViewport() {
       <Canvas
         className="designer-canvas"
         shadows={renderSettings.shadowsEnabled}
-        gl={{ antialias: true, preserveDrawingBuffer: true }}
+        gl={{ alpha: true, antialias: true, preserveDrawingBuffer: true }}
         onPointerMissed={() => {
           if (!isTransforming) {
             selectObject(null);
@@ -26,7 +26,9 @@ export function DesignerViewport() {
         }}
         onContextMenu={(event) => event.nativeEvent.preventDefault()}
       >
-        <color attach="background" args={[renderSettings.backgroundColor]} />
+        {renderSettings.backgroundPreset !== 'transparent' && (
+          <color attach="background" args={[renderSettings.backgroundColor]} />
+        )}
         <ViewportCamera />
         <ViewportLights />
         <ViewportGrid />

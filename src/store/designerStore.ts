@@ -1,12 +1,20 @@
 import { create } from 'zustand';
 import { createPrimitiveObject } from '../features/geometry/geometryFactory';
 import { createModelObject } from '../features/import-export/gltfImport';
-import type { DesignerState, TransformMode } from './storeTypes';
+import {
+  createDefaultPackageFaceTransform,
+  createDefaultPackageFaceTransforms,
+  createEmptyPackageFaceImages,
+  type PackageFaceId,
+  type PackageFaceImage,
+} from '../features/package-texture/packageTextureTypes';
+import { loadImageElement } from '../features/package-texture/createFaceTexture';
+import type { DesignerState, LightPreset, TransformMode } from './storeTypes';
 import { DEFAULT_RENDER_SETTINGS } from '../types/scene';
-import type { LightState, SceneObject } from '../types/scene';
+import type { LightState, SceneObject, TextureSource } from '../types/scene';
 import { createId } from '../utils/ids';
 
-const initialObjects: SceneObject[] = [createPrimitiveObject('cube', 0)];
+const initialObjects: SceneObject[] = [createPrimitiveObject('packageBox', 0)];
 const initialLights: LightState[] = [
   {
     id: 'ambient-default',
@@ -21,6 +29,125 @@ const initialLights: LightState[] = [
   },
 ];
 
+const backgroundColors = {
+  white: '#ffffff',
+  lightGray: '#f3f6f9',
+  transparent: '#000000',
+} as const;
+
+const lightPresets: Record<
+  LightPreset,
+  {
+    ambient: number;
+    directional: number;
+    position: [number, number, number];
+  }
+> = {
+  standardSoft: {
+    ambient: 0.78,
+    directional: 1.45,
+    position: [4, 6, 5],
+  },
+  leftKey: {
+    ambient: 0.58,
+    directional: 1.9,
+    position: [-5, 5, 4],
+  },
+  rightKey: {
+    ambient: 0.58,
+    directional: 1.9,
+    position: [5, 5, 4],
+  },
+};
+
+const releaseFaceImageUrl = (image: PackageFaceImage | null) => {
+  if (image) {
+    URL.revokeObjectURL(image.url);
+  }
+};
+
+const supportedImageTypes = new Set(['image/png', 'image/jpeg']);
+
+const isSupportedImageFile = (file: File) => {
+  if (file.type) {
+    return supportedImageTypes.has(file.type);
+  }
+
+  return /\.(png|jpe?g)$/i.test(file.name);
+};
+
+const assertSupportedImageFile = (file: File) => {
+  if (!isSupportedImageFile(file)) {
+    throw new Error('只支持上传 PNG 或 JPG 图片。');
+  }
+};
+
+const releaseObjectUrl = (url?: string | null) => {
+  if (url) {
+    URL.revokeObjectURL(url);
+  }
+};
+
+const releaseObjectResourceUrls = (object: SceneObject) => {
+  releaseObjectUrl(object.source?.url);
+  releaseObjectUrl(object.material.texture?.url);
+  object.decals?.forEach((decal) => releaseObjectUrl(decal.texture.url));
+};
+
+const isTextureUrlInUse = (
+  url: string,
+  state: DesignerState,
+  ignoredDecalId?: string,
+) =>
+  state.stagedDecalTexture?.url === url ||
+  state.draggedDecalTexture?.url === url ||
+  state.objects.some(
+    (object) =>
+      object.material.texture?.url === url ||
+      object.decals?.some(
+        (decal) => decal.id !== ignoredDecalId && decal.texture.url === url,
+      ),
+  );
+
+const releaseTextureSourceIfUnused = (
+  texture: TextureSource | null,
+  state: DesignerState,
+  ignoredDecalId?: string,
+) => {
+  if (texture && !isTextureUrlInUse(texture.url, state, ignoredDecalId)) {
+    releaseObjectUrl(texture.url);
+  }
+};
+
+const releaseRemovedObjectResourceUrls = (object: SceneObject, state: DesignerState) => {
+  releaseObjectUrl(object.source?.url);
+  releaseTextureSourceIfUnused(object.material.texture ?? null, state);
+  object.decals?.forEach((decal) => {
+    releaseTextureSourceIfUnused(decal.texture, state, decal.id);
+  });
+};
+
+const createFaceImageFromFile = async (file: File): Promise<PackageFaceImage> => {
+  assertSupportedImageFile(file);
+
+  const url = URL.createObjectURL(file);
+
+  try {
+    const image = await loadImageElement(url);
+
+    return {
+      fileName: file.name,
+      url,
+      width: image.naturalWidth,
+      height: image.naturalHeight,
+      aspectRatio: image.naturalWidth / image.naturalHeight,
+    };
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+};
+
 export const useDesignerStore = create<DesignerState>((set, get) => ({
   objects: initialObjects,
   lights: initialLights,
@@ -31,9 +158,13 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
   isTransforming: false,
   transformPreview: null,
   colorPicker: null,
+  cameraViewRequest: null,
   stagedDecalTexture: null,
   draggedDecalTexture: null,
   selectedDecalId: null,
+  packageFaceImages: createEmptyPackageFaceImages(),
+  packageFaceTransforms: createDefaultPackageFaceTransforms(),
+  packageTextureFitMode: 'contain',
   addPrimitive: (type) => {
     const object = createPrimitiveObject(type, get().objects.length);
 
@@ -54,7 +185,16 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       colorPicker: null,
     }));
   },
-  loadProject: (project) =>
+  loadProject: (project) => {
+    const previousState = get();
+
+    previousState.objects.forEach(releaseObjectResourceUrls);
+    Object.values(previousState.packageFaceImages).forEach(releaseFaceImageUrl);
+    releaseTextureSourceIfUnused(previousState.stagedDecalTexture, {
+      ...previousState,
+      stagedDecalTexture: null,
+    });
+
     set({
       objects: project.objects,
       lights: project.lights,
@@ -64,8 +204,18 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       transformPreview: null,
       isTransforming: false,
       colorPicker: null,
-    }),
-  deleteObjects: (ids) =>
+      stagedDecalTexture: null,
+      draggedDecalTexture: null,
+      selectedDecalId: null,
+      packageFaceImages: createEmptyPackageFaceImages(),
+      packageFaceTransforms: createDefaultPackageFaceTransforms(),
+    });
+  },
+  deleteObjects: (ids) => {
+    const state = get();
+    const targetIds = new Set(ids);
+    const removedObjects = state.objects.filter((object) => targetIds.has(object.id));
+
     set((state) => {
       const targetIds = new Set(ids);
       const objects = state.objects.filter((object) => !targetIds.has(object.id));
@@ -87,7 +237,11 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
         isTransforming: false,
         colorPicker: null,
       };
-    }),
+    });
+
+    const nextState = get();
+    removedObjects.forEach((object) => releaseRemovedObjectResourceUrls(object, nextState));
+  },
   toggleObjectVisibility: (id) =>
     set((state) => ({
       objects: state.objects.map((object) =>
@@ -151,6 +305,100 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
     }),
   setTransformMode: (mode: TransformMode) => set({ transformMode: mode }),
   setIsTransforming: (isTransforming) => set({ isTransforming }),
+  applyLightPreset: (preset) =>
+    set((state) => {
+      const lightPreset = lightPresets[preset];
+      const brightness = state.renderSettings.previewBrightness;
+
+      return {
+        lights: state.lights.map((light) =>
+          light.type === 'ambient'
+            ? { ...light, intensity: lightPreset.ambient * brightness }
+            : {
+                ...light,
+                intensity: lightPreset.directional * brightness,
+                position: lightPreset.position,
+              },
+        ),
+      };
+    }),
+  setPreviewBrightness: (brightness) =>
+    set((state) => {
+      const nextBrightness = Math.min(1.8, Math.max(0.25, brightness));
+      const currentAmbient = state.lights.find((light) => light.type === 'ambient')?.intensity ?? 0.78;
+      const currentDirectional =
+        state.lights.find((light) => light.type === 'directional')?.intensity ?? 1.45;
+      const previousBrightness = state.renderSettings.previewBrightness || 1;
+
+      return {
+        renderSettings: {
+          ...state.renderSettings,
+          previewBrightness: nextBrightness,
+        },
+        lights: state.lights.map((light) => {
+          const baseIntensity =
+            light.type === 'ambient' ? currentAmbient / previousBrightness : currentDirectional / previousBrightness;
+
+          return {
+            ...light,
+            intensity: baseIntensity * nextBrightness,
+          };
+        }),
+      };
+    }),
+  setBackgroundPreset: (preset) =>
+    set((state) => ({
+      renderSettings: {
+        ...state.renderSettings,
+        backgroundPreset: preset,
+        backgroundColor: backgroundColors[preset],
+      },
+    })),
+  requestCameraView: (preset) =>
+    set({
+      cameraViewRequest: {
+        id: Date.now(),
+        preset,
+      },
+    }),
+  setPackageFaceImage: async (face: PackageFaceId, file: File) => {
+    const nextImage = await createFaceImageFromFile(file);
+    const previousImage = get().packageFaceImages[face];
+
+    set((state) => ({
+      packageFaceImages: {
+        ...state.packageFaceImages,
+        [face]: nextImage,
+      },
+    }));
+    releaseFaceImageUrl(previousImage);
+  },
+  clearPackageFaceImage: (face) =>
+    set((state) => {
+      releaseFaceImageUrl(state.packageFaceImages[face]);
+
+      return {
+        packageFaceImages: {
+          ...state.packageFaceImages,
+          [face]: null,
+        },
+        packageFaceTransforms: {
+          ...state.packageFaceTransforms,
+          [face]: createDefaultPackageFaceTransform(),
+        },
+      };
+    }),
+  updatePackageFaceTransform: (face, transform) =>
+    set((state) => ({
+      packageFaceTransforms: {
+        ...state.packageFaceTransforms,
+        [face]: {
+          ...state.packageFaceTransforms[face],
+          ...transform,
+        },
+      },
+    })),
+  setPackageTextureFitMode: (fitMode) => set({ packageTextureFitMode: fitMode }),
   updateObjectName: (id, name) =>
     set((state) => ({
       objects: state.objects.map((object) => (object.id === id ? { ...object, name } : object)),
@@ -204,15 +452,29 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
         }),
       };
     }),
-  stageDecalTexture: (file) =>
+  stageDecalTexture: (file) => {
+    assertSupportedImageFile(file);
+
+    const previousTexture = get().stagedDecalTexture;
+    const nextTexture: TextureSource = {
+      kind: 'local-file',
+      fileName: file.name,
+      url: URL.createObjectURL(file),
+    };
+
     set({
       stagedDecalTexture: {
-        kind: 'local-file',
-        fileName: file.name,
-        url: URL.createObjectURL(file),
+        ...nextTexture,
       },
-    }),
-  clearStagedDecalTexture: () => set({ stagedDecalTexture: null }),
+    });
+    releaseTextureSourceIfUnused(previousTexture, get());
+  },
+  clearStagedDecalTexture: () => {
+    const previousTexture = get().stagedDecalTexture;
+
+    set({ stagedDecalTexture: null });
+    releaseTextureSourceIfUnused(previousTexture, get());
+  },
   startDraggingDecalTexture: (texture) =>
     set({
       draggedDecalTexture: texture,
@@ -258,7 +520,11 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
           : object,
       ),
     })),
-  deleteObjectDecal: (objectId, decalId) =>
+  deleteObjectDecal: (objectId, decalId) => {
+    const removedDecal = get()
+      .objects.find((object) => object.id === objectId)
+      ?.decals?.find((decal) => decal.id === decalId);
+
     set((state) => ({
       selectedDecalId: state.selectedDecalId === decalId ? null : state.selectedDecalId,
       objects: state.objects.map((object) =>
@@ -269,7 +535,10 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
             }
           : object,
       ),
-    })),
+    }));
+
+    releaseTextureSourceIfUnused(removedDecal?.texture ?? null, get(), decalId);
+  },
   selectDecal: (decalId) => set({ selectedDecalId: decalId }),
   updateAmbientLightIntensity: (intensity) =>
     set((state) => ({
