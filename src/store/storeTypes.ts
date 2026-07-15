@@ -1,5 +1,6 @@
 import type {
   DirectionalLightState,
+  LightPreset,
   LightState,
   PrimitiveObjectType,
   RenderSettings,
@@ -19,7 +20,7 @@ import type { ProjectFile } from '../features/import-export/projectSerializer';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 export type CameraViewPreset = 'front' | 'left45' | 'right45' | 'topOblique' | 'fit';
-export type LightPreset = 'standardSoft' | 'leftKey' | 'rightKey';
+export type { LightPreset } from '../types/scene';
 
 export type ObjectTransform = Pick<SceneObject, 'position' | 'rotation' | 'scale'>;
 

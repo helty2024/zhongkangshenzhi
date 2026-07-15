@@ -12,15 +12,19 @@ const lightPresets: Array<{ id: LightPreset; label: string }> = [
   { id: 'standardSoft', label: '标准柔光' },
   { id: 'leftKey', label: '左侧主光' },
   { id: 'rightKey', label: '右侧主光' },
+  { id: 'metalStudio', label: '金属高光' },
 ];
 
 const backgroundPresets: Array<{
-  id: 'white' | 'lightGray' | 'transparent';
+  id: 'white' | 'lightGray' | 'darkGray' | 'black' | 'transparent';
   label: string;
+  color: string;
 }> = [
-  { id: 'white', label: '白色' },
-  { id: 'lightGray', label: '浅灰' },
-  { id: 'transparent', label: '透明' },
+  { id: 'white', label: '白色', color: '#ffffff' },
+  { id: 'lightGray', label: '浅灰', color: '#f3f6f9' },
+  { id: 'darkGray', label: '深灰', color: '#24282e' },
+  { id: 'black', label: '黑色', color: '#08090b' },
+  { id: 'transparent', label: '透明', color: 'transparent' },
 ];
 
 const cameraViews: Array<{ id: CameraViewPreset; label: string }> = [
@@ -32,7 +36,7 @@ const cameraViews: Array<{ id: CameraViewPreset; label: string }> = [
 
 type BaseMaterialPreset = (typeof MATERIAL_PRESETS)[number];
 
-const baseMaterialPresets: BaseMaterialPreset[] = ['wood', 'metal', 'cardboard']
+const baseMaterialPresets: BaseMaterialPreset[] = ['matte', 'cardboard', 'metal', 'wood']
   .map((id) => MATERIAL_PRESETS.find((preset) => preset.id === id))
   .filter((preset): preset is BaseMaterialPreset => preset !== undefined);
 
@@ -40,9 +44,10 @@ const isMaterialPresetActive = (
   material: BaseMaterialPreset['material'],
   preset: BaseMaterialPreset,
 ) =>
-  Math.abs(material.metalness - preset.material.metalness) < 0.01 &&
+  (material.finish === preset.id ||
+    (Math.abs(material.metalness - preset.material.metalness) < 0.01 &&
   Math.abs(material.roughness - preset.material.roughness) < 0.01 &&
-  Math.abs(material.opacity - preset.material.opacity) < 0.01;
+      Math.abs(material.opacity - preset.material.opacity) < 0.01));
 
 export function RightInspector() {
   const [exportingBackground, setExportingBackground] = useState<ProductExportBackground | null>(
@@ -142,7 +147,12 @@ export function RightInspector() {
           <h3>灯光</h3>
           <div className="preset-button-grid">
             {lightPresets.map((preset) => (
-              <button key={preset.id} type="button" onClick={() => applyLightPreset(preset.id)}>
+              <button
+                key={preset.id}
+                type="button"
+                className={renderSettings.lightPreset === preset.id ? 'active' : ''}
+                onClick={() => applyLightPreset(preset.id)}
+              >
                 {preset.label}
               </button>
             ))}
@@ -185,6 +195,10 @@ export function RightInspector() {
                 className={renderSettings.backgroundPreset === preset.id ? 'active' : ''}
                 onClick={() => setBackgroundPreset(preset.id)}
               >
+                <span
+                  className={`background-swatch ${preset.id === 'transparent' ? 'transparent' : ''}`}
+                  style={{ backgroundColor: preset.color }}
+                />
                 {preset.label}
               </button>
             ))}

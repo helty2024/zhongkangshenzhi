@@ -9,56 +9,22 @@ import {
   type PackageFaceImage,
 } from '../features/package-texture/packageTextureTypes';
 import { loadImageElement } from '../features/package-texture/createFaceTexture';
-import type { DesignerState, LightPreset, TransformMode } from './storeTypes';
+import type { DesignerState, TransformMode } from './storeTypes';
 import { DEFAULT_RENDER_SETTINGS } from '../types/scene';
 import type { LightState, SceneObject, TextureSource } from '../types/scene';
 import { createId } from '../utils/ids';
+import { createStudioLights } from '../features/lighting/studioLightPresets';
 
 const initialObjects: SceneObject[] = [createPrimitiveObject('packageBox', 0)];
-const initialLights: LightState[] = [
-  {
-    id: 'ambient-default',
-    type: 'ambient',
-    intensity: 0.65,
-  },
-  {
-    id: 'directional-default',
-    type: 'directional',
-    intensity: 1.6,
-    position: [4, 6, 5],
-  },
-];
+const initialLights: LightState[] = createStudioLights('standardSoft');
 
 const backgroundColors = {
   white: '#ffffff',
   lightGray: '#f3f6f9',
+  darkGray: '#24282e',
+  black: '#08090b',
   transparent: '#000000',
 } as const;
-
-const lightPresets: Record<
-  LightPreset,
-  {
-    ambient: number;
-    directional: number;
-    position: [number, number, number];
-  }
-> = {
-  standardSoft: {
-    ambient: 0.78,
-    directional: 1.45,
-    position: [4, 6, 5],
-  },
-  leftKey: {
-    ambient: 0.58,
-    directional: 1.9,
-    position: [-5, 5, 4],
-  },
-  rightKey: {
-    ambient: 0.58,
-    directional: 1.9,
-    position: [5, 5, 4],
-  },
-};
 
 const releaseFaceImageUrl = (image: PackageFaceImage | null) => {
   if (image) {
@@ -307,43 +273,26 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
   setIsTransforming: (isTransforming) => set({ isTransforming }),
   applyLightPreset: (preset) =>
     set((state) => {
-      const lightPreset = lightPresets[preset];
       const brightness = state.renderSettings.previewBrightness;
 
       return {
-        lights: state.lights.map((light) =>
-          light.type === 'ambient'
-            ? { ...light, intensity: lightPreset.ambient * brightness }
-            : {
-                ...light,
-                intensity: lightPreset.directional * brightness,
-                position: lightPreset.position,
-              },
-        ),
+        lights: createStudioLights(preset, brightness),
+        renderSettings: {
+          ...state.renderSettings,
+          lightPreset: preset,
+        },
       };
     }),
   setPreviewBrightness: (brightness) =>
     set((state) => {
       const nextBrightness = Math.min(1.8, Math.max(0.25, brightness));
-      const currentAmbient = state.lights.find((light) => light.type === 'ambient')?.intensity ?? 0.78;
-      const currentDirectional =
-        state.lights.find((light) => light.type === 'directional')?.intensity ?? 1.45;
-      const previousBrightness = state.renderSettings.previewBrightness || 1;
 
       return {
         renderSettings: {
           ...state.renderSettings,
           previewBrightness: nextBrightness,
         },
-        lights: state.lights.map((light) => {
-          const baseIntensity =
-            light.type === 'ambient' ? currentAmbient / previousBrightness : currentDirectional / previousBrightness;
-
-          return {
-            ...light,
-            intensity: baseIntensity * nextBrightness,
-          };
-        }),
+        lights: createStudioLights(state.renderSettings.lightPreset, nextBrightness),
       };
     }),
   setBackgroundPreset: (preset) =>

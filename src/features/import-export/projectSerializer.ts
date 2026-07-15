@@ -1,6 +1,8 @@
 import {
   DEFAULT_RENDER_SETTINGS,
   type LightState,
+  type LightPreset,
+  type MaterialFinish,
   type PrimitiveObjectType,
   type RenderSettings,
   type SceneMaterial,
@@ -27,6 +29,22 @@ const primitiveTypes = new Set<PrimitiveObjectType>([
   'bottle',
 ]);
 
+const materialFinishes = new Set<MaterialFinish>([
+  'matte',
+  'metal',
+  'plastic',
+  'glass',
+  'wood',
+  'cardboard',
+]);
+
+const lightPresets = new Set<LightPreset>([
+  'standardSoft',
+  'leftKey',
+  'rightKey',
+  'metalStudio',
+]);
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
@@ -46,6 +64,13 @@ const isMaterial = (value: unknown): value is SceneMaterial => {
     Number.isFinite(value.metalness) &&
     typeof value.roughness === 'number' &&
     Number.isFinite(value.roughness) &&
+    (value.finish === undefined || materialFinishes.has(value.finish as MaterialFinish)) &&
+    (value.envMapIntensity === undefined ||
+      (typeof value.envMapIntensity === 'number' && Number.isFinite(value.envMapIntensity))) &&
+    (value.clearcoat === undefined ||
+      (typeof value.clearcoat === 'number' && Number.isFinite(value.clearcoat))) &&
+    (value.clearcoatRoughness === undefined ||
+      (typeof value.clearcoatRoughness === 'number' && Number.isFinite(value.clearcoatRoughness))) &&
     (value.opacity === undefined ||
       (typeof value.opacity === 'number' && Number.isFinite(value.opacity)))
   );
@@ -88,6 +113,32 @@ const isLightState = (value: unknown): value is LightState => {
     return true;
   }
 
+  if (
+    value.type === 'hemisphere' &&
+    typeof value.id === 'string' &&
+    typeof value.intensity === 'number' &&
+    Number.isFinite(value.intensity) &&
+    typeof value.skyColor === 'string' &&
+    typeof value.groundColor === 'string'
+  ) {
+    return true;
+  }
+
+  if (
+    value.type === 'point' &&
+    typeof value.id === 'string' &&
+    typeof value.intensity === 'number' &&
+    Number.isFinite(value.intensity) &&
+    isNumberVector(value.position) &&
+    typeof value.color === 'string' &&
+    typeof value.distance === 'number' &&
+    Number.isFinite(value.distance) &&
+    typeof value.decay === 'number' &&
+    Number.isFinite(value.decay)
+  ) {
+    return true;
+  }
+
   return (
     value.type === 'directional' &&
     typeof value.id === 'string' &&
@@ -107,10 +158,13 @@ const isRenderSettings = (value: unknown): value is RenderSettings => {
     (value.backgroundPreset === undefined ||
       value.backgroundPreset === 'white' ||
       value.backgroundPreset === 'lightGray' ||
+      value.backgroundPreset === 'darkGray' ||
+      value.backgroundPreset === 'black' ||
       value.backgroundPreset === 'transparent') &&
     typeof value.shadowsEnabled === 'boolean' &&
     (value.previewBrightness === undefined ||
-      (typeof value.previewBrightness === 'number' && Number.isFinite(value.previewBrightness)))
+      (typeof value.previewBrightness === 'number' && Number.isFinite(value.previewBrightness))) &&
+    (value.lightPreset === undefined || lightPresets.has(value.lightPreset as LightPreset))
   );
 };
 

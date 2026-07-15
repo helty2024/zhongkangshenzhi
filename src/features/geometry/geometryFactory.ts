@@ -1,6 +1,7 @@
 import type { PrimitiveObjectType, SceneObject } from '../../types/scene';
 import { createId } from '../../utils/ids';
 import { getPrimitiveDefinition } from './geometryTypes';
+import { MATERIAL_PRESETS } from '../material/materialPresets';
 
 const getSpawnPosition = (index: number): [number, number, number] => {
   const spacing = 2.2;
@@ -34,6 +35,10 @@ const getSpawnPosition = (index: number): [number, number, number] => {
 
 export function createPrimitiveObject(type: PrimitiveObjectType, index: number): SceneObject {
   const definition = getPrimitiveDefinition(type);
+  const defaultFinish = type === 'packageBox' ? 'matte' : null;
+  const defaultMaterial = defaultFinish
+    ? MATERIAL_PRESETS.find((preset) => preset.id === defaultFinish)?.material
+    : null;
 
   return {
     id: createId(type),
@@ -43,11 +48,13 @@ export function createPrimitiveObject(type: PrimitiveObjectType, index: number):
     position: getSpawnPosition(index),
     rotation: [0, 0, 0],
     scale: [1, 1, 1],
-    material: {
-      color: definition.color,
-      metalness: 0.1,
-      roughness: 0.45,
-      opacity: 1,
-    },
+    material: defaultMaterial
+      ? { ...defaultMaterial, color: definition.color }
+      : {
+          color: definition.color,
+          metalness: 0.1,
+          roughness: 0.45,
+          opacity: 1,
+        },
   };
 }

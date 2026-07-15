@@ -1,9 +1,10 @@
 import { useLoader } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
-import { MeshStandardMaterial } from 'three';
+import { MeshPhysicalMaterial } from 'three';
 import type { Object3D } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ModelSource, SceneMaterial } from '../../types/scene';
+import { getMaterialRenderingProps } from '../../features/material/materialRendering';
 
 type ViewportModelProps = {
   source: ModelSource;
@@ -15,15 +16,8 @@ export function ViewportModel({ source, material }: ViewportModelProps) {
   const model = useMemo<Object3D>(() => gltf.scene.clone(true), [gltf.scene]);
   const modelMaterial = useMemo(
     () =>
-      new MeshStandardMaterial({
-        color: material.color,
-        metalness: material.metalness,
-        roughness: material.roughness,
-        opacity: material.opacity,
-        transparent: material.opacity < 1,
-        depthWrite: material.opacity >= 0.5,
-      }),
-    [material.color, material.metalness, material.opacity, material.roughness],
+      new MeshPhysicalMaterial(getMaterialRenderingProps(material)),
+    [material],
   );
 
   useEffect(() => {
@@ -31,7 +25,7 @@ export function ViewportModel({ source, material }: ViewportModelProps) {
       const mesh = child as Object3D & {
         isMesh?: boolean;
         castShadow?: boolean;
-        material?: MeshStandardMaterial;
+        material?: MeshPhysicalMaterial;
         receiveShadow?: boolean;
       };
 
@@ -42,6 +36,8 @@ export function ViewportModel({ source, material }: ViewportModelProps) {
       }
     });
   }, [model, modelMaterial]);
+
+  useEffect(() => () => modelMaterial.dispose(), [modelMaterial]);
 
   return <primitive object={model} />;
 }

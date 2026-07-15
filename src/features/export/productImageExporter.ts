@@ -1,16 +1,20 @@
 import {
+  ACESFilmicToneMapping,
   AmbientLight,
   Box3,
   Color,
   DirectionalLight,
   DoubleSide,
   Group,
+  HemisphereLight,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
-  PCFSoftShadowMap,
+  MeshPhysicalMaterial,
+  PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  PointLight,
+  PMREMGenerator,
   Scene,
   Sphere,
   SRGBColorSpace,
@@ -20,6 +24,7 @@ import {
   type Object3D,
   type Texture,
 } from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createFaceTexture, loadImageElement } from '../package-texture/createFaceTexture';
 import {
   PACKAGE_FACE_IDS,
@@ -29,6 +34,7 @@ import {
   type PackageTextureFitMode,
 } from '../package-texture/packageTextureTypes';
 import type { LightState, RenderSettings, SceneObject } from '../../types/scene';
+import { getMaterialRenderingProps } from '../material/materialRendering';
 
 const EXPORT_SIZE = 2048;
 const BASE_PACKAGE_SIZE = {
@@ -36,11 +42,6 @@ const BASE_PACKAGE_SIZE = {
   height: 2.15,
   depth: 0.72,
 };
-const PACKAGE_BASE_MATERIAL = {
-  metalness: 0,
-  roughness: 0.72,
-};
-
 export type ProductExportBackground = 'white' | 'transparent';
 
 export type ProductImageExportInput = {
@@ -166,13 +167,8 @@ const createPackageBox = (
 
   for (const target of packageFaceTargets) {
     const texture = faceTextures[target.face];
-    const material = new MeshStandardMaterial({
-      color: object.material.color,
-      metalness: PACKAGE_BASE_MATERIAL.metalness,
-      roughness: PACKAGE_BASE_MATERIAL.roughness,
-      opacity: object.material.opacity,
-      transparent: object.material.opacity < 1,
-      depthWrite: object.material.opacity >= 0.5,
+    const material = new MeshPhysicalMaterial({
+      ...getMaterialRenderingProps(object.material),
       side: DoubleSide,
     });
     const mesh = new Mesh(new PlaneGeometry(...target.size), material);
@@ -208,6 +204,25 @@ const addLights = (scene: Scene, lights: LightState[]) => {
   for (const light of lights) {
     if (light.type === 'ambient') {
       scene.add(new AmbientLight('#ffffff', light.intensity));
+      continue;
+    }
+
+    if (light.type === 'hemisphere') {
+      scene.add(
+        new HemisphereLight(light.skyColor, light.groundColor, light.intensity),
+      );
+      continue;
+    }
+
+    if (light.type === 'point') {
+      const pointLight = new PointLight(
+        light.color,
+        light.intensity,
+        light.distance,
+        light.decay,
+      );
+      pointLight.position.set(...light.position);
+      scene.add(pointLight);
       continue;
     }
 
@@ -283,6 +298,9 @@ export async function exportProductImage({
     PackageFaceId,
     Texture | null
   >;
+  let pmremGenerator: PMREMGenerator | null = null;
+  let roomEnvironment: RoomEnvironment | null = null;
+  let environmentMap: Texture | null = null;
 
   try {
     faceTextures = await createFaceTextures(
@@ -295,8 +313,10 @@ export async function exportProductImage({
     renderer.setPixelRatio(1);
     renderer.setSize(EXPORT_SIZE, EXPORT_SIZE, false);
     renderer.outputColorSpace = SRGBColorSpace;
+    renderer.toneMapping = ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.95;
     renderer.shadowMap.enabled = renderSettings.shadowsEnabled;
-    renderer.shadowMap.type = PCFSoftShadowMap;
+    renderer.shadowMap.type = PCFShadowMap;
 
     if (background === 'transparent') {
       renderer.setClearColor(0x000000, 0);
@@ -308,6 +328,10 @@ export async function exportProductImage({
 
     const productGroup = createPackageBox(product, faceTextures);
     scene.add(productGroup);
+    pmremGenerator = new PMREMGenerator(renderer);
+    roomEnvironment = new RoomEnvironment();
+    environmentMap = pmremGenerator.fromScene(roomEnvironment, 0.04).texture;
+    scene.environment = environmentMap;
     addLights(scene, lights);
     fitCameraToObject(camera, productGroup);
     renderer.render(scene, camera);
@@ -317,6 +341,10 @@ export async function exportProductImage({
       filename: createProductPreviewFilename(),
     };
   } finally {
+    scene.environment = null;
+    environmentMap?.dispose();
+    roomEnvironment?.dispose();
+    pmremGenerator?.dispose();
     disposeScene(scene, faceTextures);
     renderer.dispose();
     renderer.forceContextLoss();

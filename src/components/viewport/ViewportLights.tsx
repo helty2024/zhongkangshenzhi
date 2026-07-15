@@ -11,6 +11,28 @@ export function ViewportLights() {
           return <ambientLight key={light.id} intensity={light.intensity} />;
         }
 
+        if (light.type === 'hemisphere') {
+          return (
+            <hemisphereLight
+              key={light.id}
+              args={[light.skyColor, light.groundColor, light.intensity]}
+            />
+          );
+        }
+
+        if (light.type === 'point') {
+          return (
+            <pointLight
+              key={light.id}
+              position={light.position}
+              intensity={light.intensity}
+              color={light.color}
+              distance={light.distance}
+              decay={light.decay}
+            />
+          );
+        }
+
         return (
           <directionalLight
             key={light.id}

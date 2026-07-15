@@ -1,4 +1,5 @@
 import { Canvas } from '@react-three/fiber';
+import { ACESFilmicToneMapping, SRGBColorSpace } from 'three';
 import { useDesignerStore } from '../../store/designerStore';
 import { ColorPickerPopover } from './ColorPickerPopover';
 import { ViewportCamera } from './ViewportCamera';
@@ -7,6 +8,7 @@ import { ViewportGrid } from './ViewportGrid';
 import { ViewportLights } from './ViewportLights';
 import { ViewportObjects } from './ViewportObjects';
 import { TextureDropController } from './TextureDropController';
+import { StudioEnvironment } from './StudioEnvironment';
 
 export function DesignerViewport() {
   const selectObject = useDesignerStore((state) => state.selectObject);
@@ -17,8 +19,17 @@ export function DesignerViewport() {
     <>
       <Canvas
         className="designer-canvas"
-        shadows={renderSettings.shadowsEnabled}
-        gl={{ alpha: true, antialias: true, preserveDrawingBuffer: true }}
+        shadows={renderSettings.shadowsEnabled ? 'basic' : false}
+        gl={{
+          alpha: true,
+          antialias: true,
+          preserveDrawingBuffer: true,
+          toneMapping: ACESFilmicToneMapping,
+          outputColorSpace: SRGBColorSpace,
+        }}
+        onCreated={({ gl }) => {
+          gl.toneMappingExposure = 0.95;
+        }}
         onPointerMissed={() => {
           if (!isTransforming) {
             selectObject(null);
@@ -30,6 +41,7 @@ export function DesignerViewport() {
           <color attach="background" args={[renderSettings.backgroundColor]} />
         )}
         <ViewportCamera />
+        <StudioEnvironment />
         <ViewportLights />
         <ViewportGrid />
         <ViewportObjects />

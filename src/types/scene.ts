@@ -23,12 +23,24 @@ export type SceneMaterial = {
   metalness: number;
   roughness: number;
   opacity: number;
+  finish?: MaterialFinish;
+  envMapIntensity?: number;
+  clearcoat?: number;
+  clearcoatRoughness?: number;
   texture?: {
     kind: 'local-file';
     fileName: string;
     url: string;
   };
 };
+
+export type MaterialFinish =
+  | 'matte'
+  | 'metal'
+  | 'plastic'
+  | 'glass'
+  | 'wood'
+  | 'cardboard';
 
 export type TextureSource = {
   kind: 'local-file';
@@ -88,13 +100,40 @@ export type DirectionalLightState = {
   position: [number, number, number];
 };
 
-export type LightState = AmbientLightState | DirectionalLightState;
+export type HemisphereLightState = {
+  id: string;
+  type: 'hemisphere';
+  intensity: number;
+  skyColor: string;
+  groundColor: string;
+};
+
+export type PointLightState = {
+  id: string;
+  type: 'point';
+  intensity: number;
+  position: [number, number, number];
+  color: string;
+  distance: number;
+  decay: number;
+};
+
+export type LightState =
+  | AmbientLightState
+  | DirectionalLightState
+  | HemisphereLightState
+  | PointLightState;
+
+export type LightPreset = 'standardSoft' | 'leftKey' | 'rightKey' | 'metalStudio';
+
+export type BackgroundPreset = 'white' | 'lightGray' | 'darkGray' | 'black' | 'transparent';
 
 export type RenderSettings = {
   backgroundColor: string;
-  backgroundPreset: 'white' | 'lightGray' | 'transparent';
+  backgroundPreset: BackgroundPreset;
   shadowsEnabled: boolean;
   previewBrightness: number;
+  lightPreset: LightPreset;
 };
 
 export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
@@ -102,4 +141,5 @@ export const DEFAULT_RENDER_SETTINGS: RenderSettings = {
   backgroundPreset: 'lightGray',
   shadowsEnabled: true,
   previewBrightness: 1,
+  lightPreset: 'standardSoft',
 };
