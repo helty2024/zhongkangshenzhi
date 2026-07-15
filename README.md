@@ -51,18 +51,40 @@
 - @react-three/drei
 - Zustand
 
-## 本地运行
+## 安装与运行
 
-```bash
+运行环境：
+
+- Windows 10/11 或 macOS
+- Git
+- Node.js `20.19+` 或 `22.12+`
+- 推荐使用最新版 Chrome、Edge 或 Safari
+
+Windows PowerShell：
+
+```powershell
+git clone https://github.com/helty2024/zhongkangshenzhi.git
+cd zhongkangshenzhi
 npm install
 npm run dev
 ```
 
-浏览器打开：
+macOS 终端：
+
+```bash
+git clone https://github.com/helty2024/zhongkangshenzhi.git
+cd zhongkangshenzhi
+npm install
+npm run dev
+```
+
+启动后浏览器打开：
 
 ```text
 http://127.0.0.1:5173/
 ```
+
+更完整的环境安装、局域网访问、生产构建和故障排查请查看 [Windows 与 macOS 安装运行指南](docs/INSTALL.md)。
 
 ## 检查与构建
 
@@ -74,6 +96,7 @@ npm run check
 
 ## 文档
 
+- [Windows 与 macOS 安装运行指南](docs/INSTALL.md)
 - [开发路线图](docs/ROADMAP.md)
 - [文件夹结构规划](docs/STRUCTURE.md)
 - [核心模块说明](docs/MODULES.md)
