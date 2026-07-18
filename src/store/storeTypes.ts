@@ -17,6 +17,7 @@ import type {
   PackageTextureFitMode,
 } from '../features/package-texture/packageTextureTypes';
 import type { ProjectFile } from '../features/import-export/projectSerializer';
+import type { ModelAsset } from '../types/modelAsset';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 export type CameraViewPreset = 'front' | 'left45' | 'right45' | 'topOblique' | 'fit';
@@ -52,6 +53,7 @@ export type DesignerState = {
   selectedObjectId: string | null;
   selectedObjectIds: string[];
   transformMode: TransformMode;
+  advancedToolsOpen: boolean;
   isTransforming: boolean;
   transformPreview: TransformPreview | null;
   colorPicker: ColorPickerState | null;
@@ -62,13 +64,18 @@ export type DesignerState = {
   packageFaceImages: PackageFaceImages;
   packageFaceTransforms: PackageFaceTransforms;
   packageTextureFitMode: PackageTextureFitMode;
+  modelLoadErrors: Record<string, string>;
   addPrimitive: (type: PrimitiveObjectType) => void;
   addModel: (file: File) => void;
+  addAssetModel: (asset: ModelAsset) => void;
+  setModelLoadError: (objectId: string, message: string) => void;
+  clearModelLoadError: (objectId: string) => void;
   loadProject: (project: ProjectFile) => void;
   deleteObjects: (ids: string[]) => void;
   toggleObjectVisibility: (id: string) => void;
   selectObject: (id: string | null, additive?: boolean) => void;
   setTransformMode: (mode: TransformMode) => void;
+  setAdvancedToolsOpen: (open: boolean) => void;
   setIsTransforming: (isTransforming: boolean) => void;
   applyLightPreset: (preset: LightPreset) => void;
   setPreviewBrightness: (brightness: number) => void;

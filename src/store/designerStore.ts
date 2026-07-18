@@ -14,6 +14,7 @@ import { DEFAULT_RENDER_SETTINGS } from '../types/scene';
 import type { LightState, SceneObject, TextureSource } from '../types/scene';
 import { createId } from '../utils/ids';
 import { createStudioLights } from '../features/lighting/studioLightPresets';
+import { createAssetModelObject } from '../features/assets/createAssetModelObject';
 
 const initialObjects: SceneObject[] = [createPrimitiveObject('packageBox', 0)];
 const initialLights: LightState[] = createStudioLights('standardSoft');
@@ -55,7 +56,9 @@ const releaseObjectUrl = (url?: string | null) => {
 };
 
 const releaseObjectResourceUrls = (object: SceneObject) => {
-  releaseObjectUrl(object.source?.url);
+  if (object.source?.kind === 'local-file') {
+    releaseObjectUrl(object.source.url);
+  }
   releaseObjectUrl(object.material.texture?.url);
   object.decals?.forEach((decal) => releaseObjectUrl(decal.texture.url));
 };
@@ -86,7 +89,9 @@ const releaseTextureSourceIfUnused = (
 };
 
 const releaseRemovedObjectResourceUrls = (object: SceneObject, state: DesignerState) => {
-  releaseObjectUrl(object.source?.url);
+  if (object.source?.kind === 'local-file') {
+    releaseObjectUrl(object.source.url);
+  }
   releaseTextureSourceIfUnused(object.material.texture ?? null, state);
   object.decals?.forEach((decal) => {
     releaseTextureSourceIfUnused(decal.texture, state, decal.id);
@@ -121,6 +126,7 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
   selectedObjectId: initialObjects[0]?.id ?? null,
   selectedObjectIds: initialObjects[0] ? [initialObjects[0].id] : [],
   transformMode: 'translate',
+  advancedToolsOpen: false,
   isTransforming: false,
   transformPreview: null,
   colorPicker: null,
@@ -131,6 +137,7 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
   packageFaceImages: createEmptyPackageFaceImages(),
   packageFaceTransforms: createDefaultPackageFaceTransforms(),
   packageTextureFitMode: 'contain',
+  modelLoadErrors: {},
   addPrimitive: (type) => {
     const object = createPrimitiveObject(type, get().objects.length);
 
@@ -149,6 +156,20 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       selectedObjectId: object.id,
       selectedObjectIds: [object.id],
       colorPicker: null,
+    }));
+  },
+  addAssetModel: (asset) => {
+    const object = createAssetModelObject(asset, get().objects.length);
+
+    set((state) => ({
+      objects: [...state.objects, object],
+      selectedObjectId: object.id,
+      selectedObjectIds: [object.id],
+      colorPicker: null,
+      cameraViewRequest: {
+        id: Date.now(),
+        preset: 'fit',
+      },
     }));
   },
   loadProject: (project) => {
@@ -175,6 +196,7 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       selectedDecalId: null,
       packageFaceImages: createEmptyPackageFaceImages(),
       packageFaceTransforms: createDefaultPackageFaceTransforms(),
+      modelLoadErrors: {},
     });
   },
   deleteObjects: (ids) => {
@@ -202,6 +224,9 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
         transformPreview: null,
         isTransforming: false,
         colorPicker: null,
+        modelLoadErrors: Object.fromEntries(
+          Object.entries(state.modelLoadErrors).filter(([objectId]) => !targetIds.has(objectId)),
+        ),
       };
     });
 
@@ -270,6 +295,11 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       };
     }),
   setTransformMode: (mode: TransformMode) => set({ transformMode: mode }),
+  setAdvancedToolsOpen: (open) =>
+    set((state) => ({
+      advancedToolsOpen: open,
+      isTransforming: open ? state.isTransforming : false,
+    })),
   setIsTransforming: (isTransforming) => set({ isTransforming }),
   applyLightPreset: (preset) =>
     set((state) => {
@@ -348,6 +378,23 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       },
     })),
   setPackageTextureFitMode: (fitMode) => set({ packageTextureFitMode: fitMode }),
+  setModelLoadError: (objectId, message) =>
+    set((state) => ({
+      modelLoadErrors: {
+        ...state.modelLoadErrors,
+        [objectId]: message,
+      },
+    })),
+  clearModelLoadError: (objectId) =>
+    set((state) => {
+      if (!(objectId in state.modelLoadErrors)) {
+        return state;
+      }
+
+      const modelLoadErrors = { ...state.modelLoadErrors };
+      delete modelLoadErrors[objectId];
+      return { modelLoadErrors };
+    }),
   updateObjectName: (id, name) =>
     set((state) => ({
       objects: state.objects.map((object) => (object.id === id ? { ...object, name } : object)),
@@ -356,13 +403,19 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
     set((state) => ({
       objects: state.objects.map((object) =>
         object.id === id
-          ? {
-              ...object,
-              material: {
+          ? (() => {
+              const nextMaterial = {
                 ...object.material,
                 ...material,
-              },
-            }
+              };
+
+              return {
+                ...object,
+                material: nextMaterial,
+                materialConfig:
+                  object.type === 'customModel' ? nextMaterial : object.materialConfig,
+              };
+            })()
           : object,
       ),
     })),
@@ -373,13 +426,19 @@ export const useDesignerStore = create<DesignerState>((set, get) => ({
       return {
         objects: state.objects.map((object) =>
           targetIds.has(object.id)
-            ? {
-                ...object,
-                material: {
+            ? (() => {
+                const nextMaterial = {
                   ...object.material,
                   ...material,
-                },
-              }
+                };
+
+                return {
+                  ...object,
+                  material: nextMaterial,
+                  materialConfig:
+                    object.type === 'customModel' ? nextMaterial : object.materialConfig,
+                };
+              })()
             : object,
         ),
       };

@@ -1,7 +1,17 @@
 import type { ModelSource, SceneObject } from '../../types/scene';
 import { createId } from '../../utils/ids';
 
+const supportedModelExtension = /\.(glb|gltf)$/i;
+
+export function assertSupportedModelFile(file: File) {
+  if (!supportedModelExtension.test(file.name)) {
+    throw new Error('只支持导入 GLB 或 GLTF 模型文件。');
+  }
+}
+
 export function createModelSource(file: File): ModelSource {
+  assertSupportedModelFile(file);
+
   return {
     kind: 'local-file',
     fileName: file.name,

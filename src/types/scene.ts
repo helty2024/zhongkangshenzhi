@@ -5,11 +5,12 @@ export type SceneObjectType =
   | 'packageBox'
   | 'giftBox'
   | 'bottle'
-  | 'model';
+  | 'model'
+  | 'customModel';
 
-export type PrimitiveObjectType = Exclude<SceneObjectType, 'model'>;
+export type PrimitiveObjectType = Exclude<SceneObjectType, 'model' | 'customModel'>;
 
-export type ModelSource = {
+export type LocalModelSource = {
   kind: 'local-file';
   fileName: string;
   fileType: string;
@@ -17,6 +18,15 @@ export type ModelSource = {
   lastModified: number;
   url: string;
 };
+
+export type RemoteModelSource = {
+  kind: 'remote-glb';
+  assetId: string;
+  url: string;
+  textureUrl: string;
+};
+
+export type ModelSource = LocalModelSource | RemoteModelSource;
 
 export type SceneMaterial = {
   color: string;
@@ -83,9 +93,27 @@ export type SceneObject = {
   rotation: [number, number, number];
   scale: [number, number, number];
   material: SceneMaterial;
+  productType?: 'customModel';
+  modelUrl?: string;
+  textureUrl?: string;
+  materialConfig?: SceneMaterial;
   decals?: ProductDecal[];
   source?: ModelSource;
 };
+
+export type CustomModelProductObject = Omit<
+  SceneObject,
+  'type' | 'productType' | 'modelUrl' | 'textureUrl' | 'materialConfig' | 'source'
+> & {
+  type: 'customModel';
+  productType: 'customModel';
+  modelUrl: string;
+  textureUrl: string;
+  materialConfig: SceneMaterial;
+  source: RemoteModelSource;
+};
+
+export type ProductObject = SceneObject;
 
 export type AmbientLightState = {
   id: string;

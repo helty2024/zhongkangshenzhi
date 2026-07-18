@@ -7,11 +7,12 @@ export function ViewportObjects() {
   const selectedObjectId = useDesignerStore((state) => state.selectedObjectId);
   const selectedObjectIds = useDesignerStore((state) => state.selectedObjectIds);
   const transformMode = useDesignerStore((state) => state.transformMode);
+  const advancedToolsOpen = useDesignerStore((state) => state.advancedToolsOpen);
   const selectObject = useDesignerStore((state) => state.selectObject);
   const visibleObjects = objects.filter((object) => object.visible);
   const selectedObjects = visibleObjects.filter((object) => selectedObjectIds.includes(object.id));
   const hasMultiSelection = selectedObjects.length > 1;
-  const showTransformControls = true;
+  const showTransformControls = advancedToolsOpen;
   const primaryVisibleSelectedId =
     selectedObjects.find((object) => object.id === selectedObjectId)?.id ??
     selectedObjects[0]?.id ??
@@ -23,7 +24,7 @@ export function ViewportObjects() {
         <ViewportObject
           key={object.id}
           object={object}
-          selected={selectedObjectIds.includes(object.id)}
+          selected={advancedToolsOpen && selectedObjectIds.includes(object.id)}
           primarySelected={
             showTransformControls && !hasMultiSelection && object.id === primaryVisibleSelectedId
           }

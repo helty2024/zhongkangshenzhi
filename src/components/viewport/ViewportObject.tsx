@@ -1,6 +1,6 @@
 import { Edges, TransformControls } from '@react-three/drei';
 import { useLoader, useThree, type ThreeEvent } from '@react-three/fiber';
-import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { DoubleSide, Plane, Raycaster, TextureLoader, Vector2, Vector3 } from 'three';
 import type { Texture } from 'three';
 import type { Group, Mesh } from 'three';
@@ -170,6 +170,7 @@ function PackageFaceTextureControls({
   faceSize,
   faceTransform,
   fitMode,
+  onTextureControlsHover,
   onTextureDragStateChange,
 }: {
   face: PackageFaceId;
@@ -177,6 +178,7 @@ function PackageFaceTextureControls({
   faceSize: [number, number];
   faceTransform: PackageFaceTransform;
   fitMode: PackageTextureFitMode;
+  onTextureControlsHover: (face: PackageFaceId) => void;
   onTextureDragStateChange: (face: PackageFaceId, isDragging: boolean) => void;
 }) {
   const { camera, gl } = useThree();
@@ -362,7 +364,23 @@ function PackageFaceTextureControls({
   };
 
   return (
-    <group ref={groupRef} position={[0, 0, 0.008]} rotation={[0, 0, rotationRadians]} renderOrder={5}>
+    <group
+      ref={groupRef}
+      position={[0, 0, 0.008]}
+      rotation={[0, 0, rotationRadians]}
+      renderOrder={5}
+      onPointerMove={() => onTextureControlsHover(face)}
+    >
+      <mesh position={[0, 0.1, -0.002]}>
+        <planeGeometry args={[frameWidth + 0.24, frameHeight + 0.4]} />
+        <meshBasicMaterial
+          transparent
+          opacity={0}
+          depthWrite={false}
+          side={DoubleSide}
+          toneMapped={false}
+        />
+      </mesh>
       <mesh ref={disableFrameRaycast} position={[0, frameHeight / 2, 0]}>
         <planeGeometry args={[frameWidth + 0.04, 0.012]} />
         <meshBasicMaterial color="#ffd24a" depthTest={false} toneMapped={false} />
@@ -499,6 +517,7 @@ function PackageBoxFace({
           faceSize={target.size}
           faceTransform={faceTransform}
           fitMode={packageTextureFitMode}
+          onTextureControlsHover={onHoverFace}
           onTextureDragStateChange={onTextureDragStateChange}
         />
       )}
@@ -1139,14 +1158,15 @@ export function ViewportObject({
     };
   }, [primarySelected, setIsTransforming]);
 
+  const isModelObject = object.type === 'model' || object.type === 'customModel';
   const objectContent = (
     <group
       ref={handleGroupRef}
       position={object.position}
       rotation={object.rotation}
       scale={object.scale}
-      onPointerDown={object.type === 'model' ? handlePointerDown : undefined}
-      onDoubleClick={object.type === 'model' ? handleDoubleClick : undefined}
+      onPointerDown={isModelObject ? handlePointerDown : undefined}
+      onDoubleClick={isModelObject ? handleDoubleClick : undefined}
     >
       {(object.type === 'cube' || object.type === 'sphere' || object.type === 'cylinder') && (
         <SelectablePrimitiveMesh
@@ -1176,10 +1196,13 @@ export function ViewportObject({
         />
       )}
 
-      {object.type === 'model' && object.source && (
-        <Suspense fallback={null}>
-          <ViewportModel source={object.source} material={object.material} />
-        </Suspense>
+      {isModelObject && object.source && (
+        <ViewportModel
+          objectId={object.id}
+          objectName={object.name}
+          source={object.source}
+          material={object.material}
+        />
       )}
     </group>
   );

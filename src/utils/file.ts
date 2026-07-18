@@ -10,7 +10,7 @@ export function downloadBlob(filename: string, blob: Blob) {
   const url = URL.createObjectURL(blob);
 
   downloadUrl(filename, url);
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export function downloadUrl(filename: string, url: string) {

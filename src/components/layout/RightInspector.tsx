@@ -59,12 +59,17 @@ export function RightInspector() {
   const packageFaceImages = useDesignerStore((state) => state.packageFaceImages);
   const packageFaceTransforms = useDesignerStore((state) => state.packageFaceTransforms);
   const packageTextureFitMode = useDesignerStore((state) => state.packageTextureFitMode);
+  const selectedObjectId = useDesignerStore((state) => state.selectedObjectId);
   const updateObjectMaterial = useDesignerStore((state) => state.updateObjectMaterial);
   const applyLightPreset = useDesignerStore((state) => state.applyLightPreset);
   const setPreviewBrightness = useDesignerStore((state) => state.setPreviewBrightness);
   const setBackgroundPreset = useDesignerStore((state) => state.setBackgroundPreset);
   const requestCameraView = useDesignerStore((state) => state.requestCameraView);
-  const product = objects.find((object) => object.type === 'packageBox') ?? objects[0] ?? null;
+  const product =
+    objects.find((object) => object.id === selectedObjectId) ??
+    objects.find((object) => object.type === 'packageBox') ??
+    objects[0] ??
+    null;
 
   const handleExportImage = async (background: ProductExportBackground) => {
     if (exportingBackground) return;

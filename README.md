@@ -94,6 +94,25 @@ npm run build
 npm run check
 ```
 
+## Image-to-3D 服务接入
+
+AI 模型生成工作站当前默认运行在 `mock` 模式，不会调用外部 AI 服务。统一服务入口位于 `src/services/imageTo3dService.ts`，页面通过以下任务接口工作：
+
+- `createImageTo3DTask(input)`：创建生成任务
+- `getImageTo3DTaskStatus(taskId)`：查询进度和状态
+- `getImageTo3DResult(taskId)`：获取完成后的模型结果
+
+复制 `.env.example` 为本地 `.env` 后，可以选择预留的 provider：
+
+```env
+VITE_IMAGE_TO_3D_PROVIDER=mock
+VITE_BACKEND_API_BASE_URL=
+```
+
+目前支持的 provider 标识为 `mock`、`meshy`、`tripo` 和 `customBackend`，其中后三种只保留后端代理接入位置，尚未调用真实 API。接入真实服务时，浏览器只能请求 `VITE_BACKEND_API_BASE_URL` 指向的自有后端，由后端保存密钥并代理 Meshy、Tripo 或其他服务。
+
+**不要把 API Key 写入 `.env` 的 `VITE_*` 变量、前端源码或提交到 Git。** Vite 的 `VITE_*` 变量会被打包进浏览器代码，不能用于保存秘密。
+
 ## 文档
 
 - [Windows 与 macOS 安装运行指南](docs/INSTALL.md)

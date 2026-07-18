@@ -9,6 +9,7 @@ import { ViewportLights } from './ViewportLights';
 import { ViewportObjects } from './ViewportObjects';
 import { TextureDropController } from './TextureDropController';
 import { StudioEnvironment } from './StudioEnvironment';
+import { ModelLoadErrorNotice } from './ModelLoadErrorNotice';
 
 export function DesignerViewport() {
   const selectObject = useDesignerStore((state) => state.selectObject);
@@ -49,6 +50,7 @@ export function DesignerViewport() {
         <ViewportControls />
       </Canvas>
       <ColorPickerPopover />
+      <ModelLoadErrorNotice />
     </>
   );
 }

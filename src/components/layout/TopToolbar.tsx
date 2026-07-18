@@ -1,8 +1,11 @@
 import type { ChangeEvent, MouseEvent } from 'react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
+import { AssetLibrary } from '../assets/AssetLibrary';
 import { PRIMITIVE_DEFINITIONS } from '../../features/geometry/geometryTypes';
 import { parseProjectFile, serializeProject } from '../../features/import-export/projectSerializer';
+import { useAssetStore } from '../../store/assetStore';
 import { useDesignerStore } from '../../store/designerStore';
+import type { ModelAsset } from '../../types/modelAsset';
 import type { TransformMode } from '../../store/storeTypes';
 import { createTimestampedFilename, downloadJson, readJsonFile } from '../../utils/file';
 
@@ -15,26 +18,42 @@ const transformModes: Array<{ mode: TransformMode; label: string }> = [
 export function TopToolbar() {
   const modelInputRef = useRef<HTMLInputElement>(null);
   const projectInputRef = useRef<HTMLInputElement>(null);
+  const [assetLibraryOpen, setAssetLibraryOpen] = useState(false);
+  const assets = useAssetStore((state) => state.assets);
   const objects = useDesignerStore((state) => state.objects);
   const lights = useDesignerStore((state) => state.lights);
   const renderSettings = useDesignerStore((state) => state.renderSettings);
   const selectedObjectIds = useDesignerStore((state) => state.selectedObjectIds);
   const addPrimitive = useDesignerStore((state) => state.addPrimitive);
   const addModel = useDesignerStore((state) => state.addModel);
+  const addAssetModel = useDesignerStore((state) => state.addAssetModel);
   const deleteObjects = useDesignerStore((state) => state.deleteObjects);
   const toggleObjectVisibility = useDesignerStore((state) => state.toggleObjectVisibility);
   const selectObject = useDesignerStore((state) => state.selectObject);
   const loadProject = useDesignerStore((state) => state.loadProject);
   const transformMode = useDesignerStore((state) => state.transformMode);
   const setTransformMode = useDesignerStore((state) => state.setTransformMode);
+  const advancedToolsOpen = useDesignerStore((state) => state.advancedToolsOpen);
+  const setAdvancedToolsOpen = useDesignerStore((state) => state.setAdvancedToolsOpen);
   const hasNonPersistentAssets = objects.some(
-    (object) => object.type === 'model' || (object.decals?.length ?? 0) > 0,
+    (object) =>
+      object.type === 'model' ||
+      object.type === 'customModel' ||
+      (object.decals?.length ?? 0) > 0,
   );
 
   const handleImportModel = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.currentTarget.files?.[0];
-    if (file) addModel(file);
     event.currentTarget.value = '';
+
+    if (!file) return;
+
+    try {
+      addModel(file);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '模型文件导入失败';
+      window.alert(message);
+    }
   };
 
   const handleSaveProject = () => {
@@ -63,6 +82,11 @@ export function TopToolbar() {
     selectObject(objectId, event.ctrlKey || event.metaKey || event.shiftKey);
   };
 
+  const handleImportAsset = (asset: ModelAsset) => {
+    addAssetModel(asset);
+    setAssetLibraryOpen(false);
+  };
+
   return (
     <header className="top-toolbar">
       <div className="brand-block">
@@ -88,13 +112,20 @@ export function TopToolbar() {
         <button type="button" onClick={() => projectInputRef.current?.click()}>
           加载项目
         </button>
+        <button type="button" onClick={() => setAssetLibraryOpen(true)}>
+          资产库 {assets.length}
+        </button>
       </div>
 
       <p className={hasNonPersistentAssets ? 'toolbar-warning active' : 'toolbar-warning'}>
         当前上传贴图和外部 GLB 暂不随 JSON 持久化，第一版建议以 PNG 导出为主。
       </p>
 
-      <details className="advanced-panel">
+      <details
+        className="advanced-panel"
+        open={advancedToolsOpen}
+        onToggle={(event) => setAdvancedToolsOpen(event.currentTarget.open)}
+      >
         <summary>高级功能</summary>
         <div className="advanced-panel-content">
           <section className="advanced-section">
@@ -186,6 +217,26 @@ export function TopToolbar() {
           </section>
         </div>
       </details>
+
+      {assetLibraryOpen && (
+        <div
+          className="asset-library-overlay"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setAssetLibraryOpen(false);
+            }
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-label="AI3D 资产库">
+            <AssetLibrary
+              variant="dialog"
+              onClose={() => setAssetLibraryOpen(false)}
+              onImportModel={handleImportAsset}
+            />
+          </div>
+        </div>
+      )}
     </header>
   );
 }
