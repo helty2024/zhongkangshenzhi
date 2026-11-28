@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "A minimal 3D packaging preview tool built with Vite, React, TypeScript, Three.js, React Three Fiber, drei, and Zustand.",
+  "description": "极简包装 3D 预览工具 — a minimal 3D packaging preview tool built with Vite, React, TypeScript, Three.js, React Three Fiber, drei, and Zustand.",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc -b",
